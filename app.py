@@ -16091,6 +16091,155 @@ def portal_brand(brand_id):
         db.close()
 
 
+# ---------------------------------------------------------------------------
+# Elite mentions (FU303) — the hand-maintained posts + comments we keep alive
+# over time, grouped under a brand's target prompts and their fan-out children.
+#
+# Deliberately self-contained: it reads and writes only `elite_prompts` /
+# `elite_mentions` and touches nothing in the generated pipelines or the
+# internal dashboard. Clients SEE it; only an admin in admin view (?as=<id>)
+# can change it, so a client cannot edit a deliverable we maintain for them.
+# ---------------------------------------------------------------------------
+
+from urllib.parse import urlencode as _elite_urlencode
+
+
+def _elite_guard(brand_id, need_admin):
+    """Resolve (client_id, is_admin, db) for an elite route, or an abort.
+
+    Every route goes through this: the brand must be on the acting client's own
+    `client_brands` row, so an admin cannot reach another client's brand by editing the
+    URL, and a write additionally requires admin view.
+    """
+    cid, is_admin = _acting_client_id()
+    db = get_db()
+    bad = None
+    if not db.get_client(cid):
+        bad = 404
+    elif brand_id is not None and brand_id not in set(db.client_brand_ids(cid)):
+        bad = 404
+    elif need_admin and not is_admin:
+        bad = 403
+    if bad:
+        db.close()          # close BEFORE aborting: abort raises, and a leaked
+        abort(bad)          # connection here would hold the sqlite file open
+    return cid, is_admin, db
+
+
+def _elite_back(brand_id, is_admin, cid, err=None):
+    """Back to the page, carrying any validation message in the query string — the portal
+    has no flash-message machinery and this is not worth introducing one for."""
+    params = {}
+    if is_admin:
+        params['as'] = cid
+    if err:
+        params['err'] = err
+    qs = ('?' + _elite_urlencode(params)) if params else ''
+    return redirect(f"/portal/brand/{brand_id}/elite{qs}")
+
+
+@app.route('/portal/brand/<int:brand_id>/elite')
+@client_required
+def portal_brand_elite(brand_id):
+    """The brand's elite mentions: target prompts, their fan-out children, and the
+    posts/comments under each. Read-only unless the viewer is an admin."""
+    cid, is_admin, db = _elite_guard(brand_id, need_admin=False)
+    try:
+        brand_row = db.conn.execute(
+            "SELECT id, name FROM brands WHERE id = ?", (brand_id,)).fetchone()
+        if not brand_row:
+            return abort(404)
+        tree = db.elite_tree(brand_id)
+        n_mentions = sum(len(p["mentions"]) + sum(len(c["mentions"]) for c in p["children"])
+                         for p in tree)
+        return render_template(
+            'portal/elite.html',
+            client=db.get_client(cid), brand=dict(brand_row),
+            tree=tree, n_mentions=n_mentions, is_admin_view=is_admin,
+            err=request.args.get('err'),
+        )
+    finally:
+        db.close()
+
+
+@app.route('/portal/brand/<int:brand_id>/elite/prompts', methods=['POST'])
+@client_required
+def portal_elite_add_prompt(brand_id):
+    cid, is_admin, db = _elite_guard(brand_id, need_admin=True)
+    try:
+        parent_id = (request.form.get('parent_id') or '').strip()
+        err = None
+        try:
+            db.elite_add_prompt(brand_id, request.form.get('title'),
+                                int(parent_id) if parent_id else None)
+        except ValueError as e:
+            err = str(e)
+        return _elite_back(brand_id, is_admin, cid, err)
+    finally:
+        db.close()
+
+
+@app.route('/portal/elite/prompts/<int:prompt_id>/mentions', methods=['POST'])
+@client_required
+def portal_elite_add_mention(prompt_id):
+    db0 = get_db()
+    try:
+        brand_id = db0.elite_prompt_brand(prompt_id)
+    finally:
+        db0.close()
+    if brand_id is None:
+        return abort(404)
+    cid, is_admin, db = _elite_guard(brand_id, need_admin=True)
+    try:
+        err = None
+        try:
+            db.elite_add_mention(prompt_id, request.form.get('kind'),
+                                 request.form.get('url'),
+                                 request.form.get('label'),
+                                 request.form.get('published_at'))
+        except ValueError as e:
+            err = str(e)
+        return _elite_back(brand_id, is_admin, cid, err)
+    finally:
+        db.close()
+
+
+@app.route('/portal/elite/prompts/<int:prompt_id>/delete', methods=['POST'])
+@client_required
+def portal_elite_delete_prompt(prompt_id):
+    db0 = get_db()
+    try:
+        brand_id = db0.elite_prompt_brand(prompt_id)
+    finally:
+        db0.close()
+    if brand_id is None:
+        return abort(404)
+    cid, is_admin, db = _elite_guard(brand_id, need_admin=True)
+    try:
+        db.elite_delete_prompt(prompt_id)
+        return _elite_back(brand_id, is_admin, cid)
+    finally:
+        db.close()
+
+
+@app.route('/portal/elite/mentions/<int:mention_id>/delete', methods=['POST'])
+@client_required
+def portal_elite_delete_mention(mention_id):
+    db0 = get_db()
+    try:
+        brand_id = db0.elite_mention_brand(mention_id)
+    finally:
+        db0.close()
+    if brand_id is None:
+        return abort(404)
+    cid, is_admin, db = _elite_guard(brand_id, need_admin=True)
+    try:
+        db.elite_delete_mention(mention_id)
+        return _elite_back(brand_id, is_admin, cid)
+    finally:
+        db.close()
+
+
 @app.route('/portal/month/<month>')
 @client_required
 def portal_month(month):

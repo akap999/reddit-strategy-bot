@@ -11,6 +11,7 @@
     <p class="mt-1 text-sm text-slate-500">Monthly reports for this brand.</p>
   </div>
   <div class="flex items-center gap-2 flex-wrap">
+    <a href="/portal/brand/{{ brand.id }}/elite{{ qs }}" class="btn-ghost">★ Elite mentions</a>
     <button id="brand-check-btn" type="button" onclick="runBrandCheckLive()" class="btn-ghost">
       🔄 Update status for {{ brand.name }}
     </button>

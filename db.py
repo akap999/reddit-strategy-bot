@@ -198,6 +198,36 @@ class Database:
             CREATE INDEX IF NOT EXISTS idx_posts_status ON posts(status);
             CREATE INDEX IF NOT EXISTS idx_comments_post ON comments(post_id);
             CREATE INDEX IF NOT EXISTS idx_comments_status ON comments(status);
+
+            -- FU303 — ELITE MENTIONS. A separate, hand-maintained record of the mentions we
+            -- keep alive over time, shown in the client portal. Deliberately NOT wired to
+            -- `comments` / `search_comments` or the reporting pipeline: those are generated and
+            -- status-checked, these are curated by hand and must not move when a check-live run
+            -- reclassifies something.
+            --
+            -- Two levels, enforced in code: parent_id IS NULL is a TARGET prompt, a row with a
+            -- parent_id is one of its fan-out CHILDREN. Both levels hold mentions.
+            CREATE TABLE IF NOT EXISTS elite_prompts (
+                id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                brand_id    INTEGER NOT NULL REFERENCES brands(id),
+                parent_id   INTEGER REFERENCES elite_prompts(id),
+                title       TEXT NOT NULL,
+                created_at  TEXT DEFAULT (datetime('now'))
+            );
+            CREATE INDEX IF NOT EXISTS idx_elite_prompts_brand ON elite_prompts(brand_id);
+            CREATE INDEX IF NOT EXISTS idx_elite_prompts_parent ON elite_prompts(parent_id);
+
+            CREATE TABLE IF NOT EXISTS elite_mentions (
+                id           INTEGER PRIMARY KEY AUTOINCREMENT,
+                prompt_id    INTEGER NOT NULL REFERENCES elite_prompts(id),
+                kind         TEXT NOT NULL,          -- 'post' | 'comment'
+                url          TEXT NOT NULL,
+                label        TEXT,
+                published_at TEXT,                   -- YYYY-MM-DD, as entered
+                created_at   TEXT DEFAULT (datetime('now'))
+            );
+            CREATE INDEX IF NOT EXISTS idx_elite_mentions_prompt ON elite_mentions(prompt_id);
+
             CREATE INDEX IF NOT EXISTS idx_post_urls_sub ON post_urls(subreddit_id);
             CREATE INDEX IF NOT EXISTS idx_post_urls_post ON post_urls(post_id);
             CREATE INDEX IF NOT EXISTS idx_post_urls_added_at ON post_urls(added_at);
@@ -459,6 +489,116 @@ class Database:
         )
         self.conn.commit()
         return cur.lastrowid
+
+    # --- Elite mentions (FU303) -------------------------------------------------------
+    # Hand-curated, two levels deep, and intentionally independent of the generated
+    # pipelines: nothing here is touched by check-live, reporting or dedup.
+
+    ELITE_KINDS = ("post", "comment")
+
+    def elite_add_prompt(self, brand_id, title, parent_id=None):
+        """Add a target prompt (parent_id=None) or a fan-out child of one.
+
+        Returns the new id. Raises ValueError when the title is blank, when the parent
+        belongs to another brand, or when the parent is itself a child — the tree is two
+        levels by decision, and the rule lives here rather than in the route so every
+        caller gets it.
+        """
+        title = (title or "").strip()
+        if not title:
+            raise ValueError("title is required")
+        if parent_id is not None:
+            row = self.conn.execute(
+                "SELECT brand_id, parent_id FROM elite_prompts WHERE id = ?", (parent_id,)
+            ).fetchone()
+            if not row:
+                raise ValueError("parent prompt not found")
+            if row["brand_id"] != brand_id:
+                raise ValueError("parent prompt belongs to a different brand")
+            if row["parent_id"] is not None:
+                raise ValueError("a fan-out prompt cannot have children of its own")
+        cur = self.conn.execute(
+            "INSERT INTO elite_prompts (brand_id, parent_id, title) VALUES (?, ?, ?)",
+            (brand_id, parent_id, title))
+        self.conn.commit()
+        return cur.lastrowid
+
+    def elite_add_mention(self, prompt_id, kind, url, label=None, published_at=None):
+        """Attach a post or comment to a prompt at either level."""
+        kind = (kind or "").strip().lower()
+        if kind not in self.ELITE_KINDS:
+            raise ValueError(f"kind must be one of {self.ELITE_KINDS}")
+        url = (url or "").strip()
+        if not url:
+            raise ValueError("url is required")
+        if not self.conn.execute(
+                "SELECT 1 FROM elite_prompts WHERE id = ?", (prompt_id,)).fetchone():
+            raise ValueError("prompt not found")
+        cur = self.conn.execute(
+            "INSERT INTO elite_mentions (prompt_id, kind, url, label, published_at) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (prompt_id, kind, url, (label or "").strip() or None,
+             (published_at or "").strip() or None))
+        self.conn.commit()
+        return cur.lastrowid
+
+    def elite_tree(self, brand_id):
+        """The whole structure for one brand: target prompts, each with `children`, and
+        every prompt carrying its own `mentions`. Two queries, not N+1."""
+        prompts = [dict(r) for r in self.conn.execute(
+            "SELECT * FROM elite_prompts WHERE brand_id = ? ORDER BY id", (brand_id,)
+        ).fetchall()]
+        by_id = {p["id"]: p for p in prompts}
+        for p in prompts:
+            p["children"] = []
+            p["mentions"] = []
+        if prompts:
+            marks = ",".join("?" * len(prompts))
+            for m in self.conn.execute(
+                    f"SELECT * FROM elite_mentions WHERE prompt_id IN ({marks}) "
+                    f"ORDER BY IFNULL(published_at, '') DESC, id DESC",
+                    list(by_id)).fetchall():
+                owner = by_id.get(m["prompt_id"])
+                if owner:
+                    owner["mentions"].append(dict(m))
+        roots = []
+        for p in prompts:
+            if p["parent_id"] is None:
+                roots.append(p)
+            else:
+                parent = by_id.get(p["parent_id"])
+                # An orphan (parent deleted out from under it) would otherwise vanish from
+                # the page while still occupying the table. Surface it as a root instead.
+                (parent["children"] if parent else roots).append(p)
+        return roots
+
+    def elite_prompt_brand(self, prompt_id):
+        """The brand a prompt belongs to, or None — the routes authorise against this."""
+        row = self.conn.execute(
+            "SELECT brand_id FROM elite_prompts WHERE id = ?", (prompt_id,)).fetchone()
+        return row["brand_id"] if row else None
+
+    def elite_mention_brand(self, mention_id):
+        row = self.conn.execute(
+            "SELECT p.brand_id AS brand_id FROM elite_mentions m "
+            "JOIN elite_prompts p ON p.id = m.prompt_id WHERE m.id = ?",
+            (mention_id,)).fetchone()
+        return row["brand_id"] if row else None
+
+    def elite_delete_prompt(self, prompt_id):
+        """Delete a prompt, its children, and every mention under any of them. Without the
+        cascade the rows would be orphaned and invisible but still counted."""
+        ids = [prompt_id] + [r["id"] for r in self.conn.execute(
+            "SELECT id FROM elite_prompts WHERE parent_id = ?", (prompt_id,)).fetchall()]
+        marks = ",".join("?" * len(ids))
+        self.conn.execute(f"DELETE FROM elite_mentions WHERE prompt_id IN ({marks})", ids)
+        self.conn.execute(f"DELETE FROM elite_prompts WHERE id IN ({marks})", ids)
+        self.conn.commit()
+        return len(ids)
+
+    def elite_delete_mention(self, mention_id):
+        self.conn.execute("DELETE FROM elite_mentions WHERE id = ?", (mention_id,))
+        self.conn.commit()
 
     def count_posts_for_url(self, reddit_url):
         """How many posts already anchor this Reddit thread (FU287).

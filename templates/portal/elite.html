@@ -1,0 +1,143 @@
+{% extends "portal/_layout.html" %}
+{% block title %}{{ brand.name }} elite mentions{% endblock %}
+
+{% block content %}
+{% set qs = ('?as=' + client.id|string) if is_admin_view else '' %}
+{% macro admin_qs() %}{% if is_admin_view %}<input type="hidden" name="as" value="{{ client.id }}">{% endif %}{% endmacro %}
+
+<div class="mb-6">
+  <a href="/portal/brand/{{ brand.id }}{{ qs }}" class="text-sm text-slate-500 hover:text-slate-900">← {{ brand.name }}</a>
+  <h1 class="text-2xl font-semibold text-slate-900 mt-1">Elite mentions</h1>
+  <p class="mt-1 text-sm text-slate-500">
+    The posts and comments we keep alive for {{ brand.name }} over time, grouped under the
+    prompts they are meant to win.
+    {% if n_mentions %}<span class="text-slate-400">· {{ n_mentions }} in total</span>{% endif %}
+  </p>
+</div>
+
+{% if err %}
+<div class="mb-4 p-3 rounded-lg bg-amber-50 border border-amber-200 text-sm text-amber-900">{{ err }}</div>
+{% endif %}
+
+{% if is_admin_view %}
+<form method="post" action="/portal/brand/{{ brand.id }}/elite/prompts{{ qs }}"
+      class="stat-card mb-6 flex flex-wrap items-end gap-3">
+  <div class="flex-1 min-w-[260px]">
+    <label class="block text-xs font-medium text-slate-500 uppercase tracking-wider mb-1">Add a target prompt</label>
+    <input name="title" required placeholder="e.g. best UX agency for clinical software"
+           class="w-full px-3 py-2 rounded-lg border border-slate-200 text-sm">
+  </div>
+  <button class="btn-primary" type="submit">Add prompt</button>
+</form>
+{% endif %}
+
+{% if not tree %}
+<div class="stat-card text-center py-16">
+  <div class="mx-auto mb-4" style="width:64px;height:64px;border-radius:12px;background:var(--accent-soft);display:flex;align-items:center;justify-content:center;font-size:24px;">★</div>
+  <h2 class="text-lg font-semibold mb-2">No elite mentions yet</h2>
+  <p class="text-sm text-slate-500 max-w-md mx-auto">
+    {% if is_admin_view %}Add a target prompt above, then attach the posts and comments that answer it.
+    {% else %}When your account manager starts maintaining long-term mentions for {{ brand.name }}, they'll appear here.{% endif %}
+  </p>
+</div>
+{% endif %}
+
+{# One macro renders a prompt at either level — the two differ only in heading
+   weight and whether the "add fan-out prompt" form is offered. #}
+{% macro mention_rows(prompt) %}
+  {% if prompt.mentions %}
+  <table class="report-table mt-3">
+    <thead>
+      <tr><th>Type</th><th>Link</th><th>Published</th>{% if is_admin_view %}<th></th>{% endif %}</tr>
+    </thead>
+    <tbody>
+      {% for m in prompt.mentions %}
+      <tr>
+        <td data-label="Type"><span class="chip {{ 'chip-brand' if m.kind == 'post' else 'chip-sub' }}">{{ m.kind }}</span></td>
+        <td data-label="Link">
+          <a href="{{ m.url }}" target="_blank" rel="noopener noreferrer"
+             class="text-teal-700 hover:underline break-all">{{ m.label or m.url }}</a>
+          {% if m.label %}<div class="text-xs text-slate-400 break-all mt-0.5">{{ m.url }}</div>{% endif %}
+        </td>
+        <td data-label="Published" class="whitespace-nowrap text-slate-600">{{ m.published_at or '—' }}</td>
+        {% if is_admin_view %}
+        <td class="text-right">
+          <form method="post" action="/portal/elite/mentions/{{ m.id }}/delete{{ qs }}"
+                onsubmit="return confirm('Remove this {{ m.kind }} from elite mentions?')">
+            <button class="text-xs text-slate-400 hover:text-red-600" type="submit">Remove</button>
+          </form>
+        </td>
+        {% endif %}
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="text-sm text-slate-400 mt-2">No posts or comments yet.</p>
+  {% endif %}
+
+  {% if is_admin_view %}
+  <form method="post" action="/portal/elite/prompts/{{ prompt.id }}/mentions{{ qs }}"
+        class="mt-3 flex flex-wrap items-end gap-2 pt-3 border-t border-slate-100">
+    <select name="kind" class="px-2 py-2 rounded-lg border border-slate-200 text-sm">
+      <option value="post">post</option>
+      <option value="comment">comment</option>
+    </select>
+    <input name="url" required placeholder="https://reddit.com/…"
+           class="flex-1 min-w-[220px] px-3 py-2 rounded-lg border border-slate-200 text-sm">
+    <input name="label" placeholder="label (optional)"
+           class="min-w-[140px] px-3 py-2 rounded-lg border border-slate-200 text-sm">
+    <input name="published_at" type="date" title="Publish date"
+           class="px-3 py-2 rounded-lg border border-slate-200 text-sm">
+    <button class="btn-ghost" type="submit">Add</button>
+  </form>
+  {% endif %}
+{% endmacro %}
+
+{% for p in tree %}
+<div class="stat-card mb-5">
+  <div class="flex items-start justify-between gap-3 flex-wrap">
+    <div>
+      <div class="text-xs font-medium text-slate-500 uppercase tracking-wider">Target prompt</div>
+      <h2 class="text-lg font-semibold text-slate-900 mt-0.5">{{ p.title }}</h2>
+    </div>
+    {% if is_admin_view %}
+    <form method="post" action="/portal/elite/prompts/{{ p.id }}/delete{{ qs }}"
+          onsubmit="return confirm('Delete this prompt, its fan-out prompts, and every mention under them?')">
+      <button class="text-xs text-slate-400 hover:text-red-600" type="submit">Delete prompt</button>
+    </form>
+    {% endif %}
+  </div>
+
+  {{ mention_rows(p) }}
+
+  {% for c in p.children %}
+  <div class="mt-5 pl-4 border-l-2 border-slate-100">
+    <div class="flex items-start justify-between gap-3 flex-wrap">
+      <div>
+        <div class="text-xs font-medium text-slate-400 uppercase tracking-wider">Fan-out prompt</div>
+        <h3 class="text-base font-semibold text-slate-800 mt-0.5">{{ c.title }}</h3>
+      </div>
+      {% if is_admin_view %}
+      <form method="post" action="/portal/elite/prompts/{{ c.id }}/delete{{ qs }}"
+            onsubmit="return confirm('Delete this fan-out prompt and its mentions?')">
+        <button class="text-xs text-slate-400 hover:text-red-600" type="submit">Delete</button>
+      </form>
+      {% endif %}
+    </div>
+    {{ mention_rows(c) }}
+  </div>
+  {% endfor %}
+
+  {% if is_admin_view %}
+  <form method="post" action="/portal/brand/{{ brand.id }}/elite/prompts{{ qs }}"
+        class="mt-5 pt-4 border-t border-slate-100 flex flex-wrap items-end gap-2">
+    <input type="hidden" name="parent_id" value="{{ p.id }}">
+    <input name="title" required placeholder="Add a fan-out prompt under this target"
+           class="flex-1 min-w-[260px] px-3 py-2 rounded-lg border border-slate-200 text-sm">
+    <button class="btn-ghost" type="submit">Add fan-out prompt</button>
+  </form>
+  {% endif %}
+</div>
+{% endfor %}
+{% endblock %}

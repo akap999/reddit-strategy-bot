@@ -3,7 +3,18 @@
 
 {% block content %}
 {% set qs = ('?as=' + client.id|string) if is_admin_view else '' %}
-{% macro admin_qs() %}{% if is_admin_view %}<input type="hidden" name="as" value="{{ client.id }}">{% endif %}{% endmacro %}
+
+<style>
+  /* FU304 — prompts are collapsed by default: a brand with twenty prompts should be a
+     scannable list, not a wall of tables. The caret is the only affordance, so make it
+     unmistakable and drop the browser's own triangle. */
+  .elite-card > summary { list-style: none; cursor: pointer; }
+  .elite-card > summary::-webkit-details-marker { display: none; }
+  .elite-card > summary:hover .elite-title { color: var(--accent-dark); }
+  .elite-caret { display: inline-block; transition: transform 0.15s ease; color: var(--text-muted); }
+  .elite-card[open] > summary .elite-caret { transform: rotate(90deg); }
+  .elite-card[open] > summary { margin-bottom: 4px; }
+</style>
 
 <div class="mb-6">
   <a href="/portal/brand/{{ brand.id }}{{ qs }}" class="text-sm text-slate-500 hover:text-slate-900">← {{ brand.name }}</a>
@@ -40,15 +51,39 @@
     {% else %}When your account manager starts maintaining long-term mentions for {{ brand.name }}, they'll appear here.{% endif %}
   </p>
 </div>
+{% else %}
+<div class="mb-3 flex justify-end">
+  <button type="button" id="elite-toggle-all"
+          class="text-xs text-slate-500 hover:text-slate-900">Expand all</button>
+</div>
 {% endif %}
 
-{# One macro renders a prompt at either level — the two differ only in heading
-   weight and whether the "add fan-out prompt" form is offered. #}
+{# A prompt's summary line must say what is inside without being opened: how many posts and
+   comments (including those under its fan-outs, for a target), and the months they cover. #}
+{% macro summary_chips(mentions, kids) %}
+  {% set n_post = mentions | selectattr('kind', 'equalto', 'post') | list | length %}
+  {% set n_comment = mentions | length - n_post %}
+  {% set dated = mentions | selectattr('month') | sort(attribute='month') | list %}
+  <div class="mt-1.5 flex flex-wrap items-center gap-1.5">
+    <span class="chip chip-brand">{{ n_post }} post{{ '' if n_post == 1 else 's' }}</span>
+    <span class="chip chip-sub">{{ n_comment }} comment{{ '' if n_comment == 1 else 's' }}</span>
+    {% if kids %}
+    <span class="chip chip-sub">{{ kids | length }} fan-out prompt{{ '' if kids | length == 1 else 's' }}</span>
+    {% endif %}
+    {% if dated %}
+      {% set oldest = (dated | first).month_label %}
+      {% set newest = (dated | last).month_label %}
+      <span class="text-xs text-slate-400">{{ newest if newest == oldest else oldest ~ ' – ' ~ newest }}</span>
+    {% endif %}
+  </div>
+{% endmacro %}
+
+{# One macro renders the mentions of a prompt at either level, plus the admin add form. #}
 {% macro mention_rows(prompt) %}
   {% if prompt.mentions %}
   <table class="report-table mt-3">
     <thead>
-      <tr><th>Type</th><th>Link</th><th>Published</th>{% if is_admin_view %}<th></th>{% endif %}</tr>
+      <tr><th>Type</th><th>Link</th><th>Month</th><th>Published</th>{% if is_admin_view %}<th></th>{% endif %}</tr>
     </thead>
     <tbody>
       {% for m in prompt.mentions %}
@@ -58,6 +93,9 @@
           <a href="{{ m.url }}" target="_blank" rel="noopener noreferrer"
              class="text-teal-700 hover:underline break-all">{{ m.label or m.url }}</a>
           {% if m.label %}<div class="text-xs text-slate-400 break-all mt-0.5">{{ m.url }}</div>{% endif %}
+        </td>
+        <td data-label="Month" class="whitespace-nowrap">
+          {% if m.month_label %}<span class="chip chip-live">{{ m.month_label }}</span>{% else %}<span class="text-slate-400">—</span>{% endif %}
         </td>
         <td data-label="Published" class="whitespace-nowrap text-slate-600">{{ m.published_at or '—' }}</td>
         {% if is_admin_view %}
@@ -89,44 +127,50 @@
            class="min-w-[140px] px-3 py-2 rounded-lg border border-slate-200 text-sm">
     <input name="published_at" type="date" title="Publish date"
            class="px-3 py-2 rounded-lg border border-slate-200 text-sm">
+    <input name="month" type="month" title="Month it counts for (defaults to the publish month)"
+           class="px-3 py-2 rounded-lg border border-slate-200 text-sm">
     <button class="btn-ghost" type="submit">Add</button>
   </form>
   {% endif %}
 {% endmacro %}
 
 {% for p in tree %}
-<div class="stat-card mb-5">
-  <div class="flex items-start justify-between gap-3 flex-wrap">
-    <div>
-      <div class="text-xs font-medium text-slate-500 uppercase tracking-wider">Target prompt</div>
-      <h2 class="text-lg font-semibold text-slate-900 mt-0.5">{{ p.title }}</h2>
+{% set all_m = p.mentions + (p.children | sum(attribute='mentions', start=[])) %}
+<details class="stat-card mb-4 elite-card" {% if p.id in open_ids %}open{% endif %}>
+  <summary>
+    <div class="flex items-start gap-3">
+      <span class="elite-caret mt-1">▶</span>
+      <div class="flex-1 min-w-0">
+        <div class="text-xs font-medium text-slate-500 uppercase tracking-wider">Target prompt</div>
+        <h2 class="elite-title text-lg font-semibold text-slate-900 mt-0.5">{{ p.title }}</h2>
+        {{ summary_chips(all_m, p.children) }}
+      </div>
     </div>
-    {% if is_admin_view %}
-    <form method="post" action="/portal/elite/prompts/{{ p.id }}/delete{{ qs }}"
-          onsubmit="return confirm('Delete this prompt, its fan-out prompts, and every mention under them?')">
-      <button class="text-xs text-slate-400 hover:text-red-600" type="submit">Delete prompt</button>
-    </form>
-    {% endif %}
-  </div>
+  </summary>
 
   {{ mention_rows(p) }}
 
   {% for c in p.children %}
-  <div class="mt-5 pl-4 border-l-2 border-slate-100">
-    <div class="flex items-start justify-between gap-3 flex-wrap">
-      <div>
-        <div class="text-xs font-medium text-slate-400 uppercase tracking-wider">Fan-out prompt</div>
-        <h3 class="text-base font-semibold text-slate-800 mt-0.5">{{ c.title }}</h3>
+  <details class="mt-5 pl-4 border-l-2 border-slate-100 elite-card" {% if c.id in open_ids %}open{% endif %}>
+    <summary>
+      <div class="flex items-start gap-3">
+        <span class="elite-caret mt-1 text-xs">▶</span>
+        <div class="flex-1 min-w-0">
+          <div class="text-xs font-medium text-slate-400 uppercase tracking-wider">Fan-out prompt</div>
+          <h3 class="elite-title text-base font-semibold text-slate-800 mt-0.5">{{ c.title }}</h3>
+          {{ summary_chips(c.mentions, none) }}
+        </div>
       </div>
-      {% if is_admin_view %}
-      <form method="post" action="/portal/elite/prompts/{{ c.id }}/delete{{ qs }}"
-            onsubmit="return confirm('Delete this fan-out prompt and its mentions?')">
-        <button class="text-xs text-slate-400 hover:text-red-600" type="submit">Delete</button>
-      </form>
-      {% endif %}
-    </div>
+    </summary>
     {{ mention_rows(c) }}
-  </div>
+    {% if is_admin_view %}
+    <form method="post" action="/portal/elite/prompts/{{ c.id }}/delete{{ qs }}"
+          class="mt-3"
+          onsubmit="return confirm('Delete this fan-out prompt and its mentions?')">
+      <button class="text-xs text-slate-400 hover:text-red-600" type="submit">Delete fan-out prompt</button>
+    </form>
+    {% endif %}
+  </details>
   {% endfor %}
 
   {% if is_admin_view %}
@@ -137,7 +181,29 @@
            class="flex-1 min-w-[260px] px-3 py-2 rounded-lg border border-slate-200 text-sm">
     <button class="btn-ghost" type="submit">Add fan-out prompt</button>
   </form>
+  <form method="post" action="/portal/elite/prompts/{{ p.id }}/delete{{ qs }}"
+        class="mt-3"
+        onsubmit="return confirm('Delete this prompt, its fan-out prompts, and every mention under them?')">
+    <button class="text-xs text-slate-400 hover:text-red-600" type="submit">Delete target prompt</button>
+  </form>
   {% endif %}
-</div>
+</details>
 {% endfor %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+  // Expand/collapse every prompt at once. Nothing else on the page depends on this, so a
+  // browser with JS off still gets working per-card carets.
+  (function () {
+    var btn = document.getElementById('elite-toggle-all');
+    if (!btn) return;
+    btn.addEventListener('click', function () {
+      var cards = document.querySelectorAll('details.elite-card');
+      var expand = btn.textContent.trim() === 'Expand all';
+      cards.forEach(function (d) { d.open = expand; });
+      btn.textContent = expand ? 'Collapse all' : 'Expand all';
+    });
+  })();
+</script>
 {% endblock %}

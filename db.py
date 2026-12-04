@@ -17,6 +17,44 @@ from datetime import datetime, timedelta
 _BLOG_SANITIZE = os.environ.get("BLOG_SANITIZE_ON_WRITE", "1") != "0"
 
 
+# FU304 — the month an elite mention counts for. Stored canonically as YYYY-MM so rows from
+# different operators sort and group together; displayed as "Nov 2026". The pattern takes a
+# month, or a full date whose day we drop, and nothing looser: "2026-11-99-bogus" must not
+# slip through as November.
+_ELITE_MONTH_RE = re.compile(r"^(\d{4})-(\d{1,2})(?:-\d{1,2})?$")
+_ELITE_MONTH_NAMES = ("Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                      "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def elite_month(value):
+    """Normalise a month to YYYY-MM, or None when blank.
+
+    Accepts what the two inputs in the portal can produce — `<input type="month">` gives
+    "2026-11", and a date pasted into it gives "2026-11-20" — and nothing else. A month that
+    does not parse is a ValueError rather than a row that groups and sorts wrongly for ever.
+    """
+    v = (value or "").strip()
+    if not v:
+        return None
+    m = _ELITE_MONTH_RE.match(v)
+    if not m:
+        raise ValueError(f"month must look like 2026-11 (got {value!r})")
+    year, mon = int(m.group(1)), int(m.group(2))
+    if not 1 <= mon <= 12:
+        raise ValueError(f"month must look like 2026-11 (got {value!r})")
+    return f"{year:04d}-{mon:02d}"
+
+
+def elite_month_label(month):
+    """"2026-11" -> "Nov 2026". Anything unparseable is handed back as-is: a stored value we
+    cannot format is better shown than hidden."""
+    v = (month or "").strip()
+    m = _ELITE_MONTH_RE.match(v) if v else None
+    if not m or not 1 <= int(m.group(2)) <= 12:
+        return v or None
+    return f"{_ELITE_MONTH_NAMES[int(m.group(2)) - 1]} {int(m.group(1))}"
+
+
 def _sanitize_blog_fields(fields, where=""):
     """Run the shared context-free blog guards over a {column: value} dict. Never raises; on ANY
     failure the values are returned untouched — a save must never fail because a scrub did."""
@@ -224,6 +262,7 @@ class Database:
                 url          TEXT NOT NULL,
                 label        TEXT,
                 published_at TEXT,                   -- YYYY-MM-DD, as entered
+                month        TEXT,                   -- YYYY-MM, the month it counts for
                 created_at   TEXT DEFAULT (datetime('now'))
             );
             CREATE INDEX IF NOT EXISTS idx_elite_mentions_prompt ON elite_mentions(prompt_id);
@@ -523,8 +562,15 @@ class Database:
         self.conn.commit()
         return cur.lastrowid
 
-    def elite_add_mention(self, prompt_id, kind, url, label=None, published_at=None):
-        """Attach a post or comment to a prompt at either level."""
+    def elite_add_mention(self, prompt_id, kind, url, label=None, published_at=None,
+                          month=None):
+        """Attach a post or comment to a prompt at either level.
+
+        `month` (FU304) is the month the mention counts for, normalised to YYYY-MM. Left
+        blank it is taken from the publish date, which is what the operator would have typed
+        anyway; an explicit month always wins, because the month we report a mention in is
+        not always the month it went live.
+        """
         kind = (kind or "").strip().lower()
         if kind not in self.ELITE_KINDS:
             raise ValueError(f"kind must be one of {self.ELITE_KINDS}")
@@ -534,11 +580,17 @@ class Database:
         if not self.conn.execute(
                 "SELECT 1 FROM elite_prompts WHERE id = ?", (prompt_id,)).fetchone():
             raise ValueError("prompt not found")
+        published_at = (published_at or "").strip() or None
+        month = elite_month(month)
+        if not month and published_at:
+            try:
+                month = elite_month(published_at[:7])
+            except ValueError:
+                month = None      # a free-text publish date must not reject the mention
         cur = self.conn.execute(
-            "INSERT INTO elite_mentions (prompt_id, kind, url, label, published_at) "
-            "VALUES (?, ?, ?, ?, ?)",
-            (prompt_id, kind, url, (label or "").strip() or None,
-             (published_at or "").strip() or None))
+            "INSERT INTO elite_mentions (prompt_id, kind, url, label, published_at, month) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (prompt_id, kind, url, (label or "").strip() or None, published_at, month))
         self.conn.commit()
         return cur.lastrowid
 
@@ -556,11 +608,14 @@ class Database:
             marks = ",".join("?" * len(prompts))
             for m in self.conn.execute(
                     f"SELECT * FROM elite_mentions WHERE prompt_id IN ({marks}) "
-                    f"ORDER BY IFNULL(published_at, '') DESC, id DESC",
+                    f"ORDER BY IFNULL(month, '') DESC, IFNULL(published_at, '') DESC, "
+                    f"id DESC",
                     list(by_id)).fetchall():
                 owner = by_id.get(m["prompt_id"])
                 if owner:
-                    owner["mentions"].append(dict(m))
+                    row = dict(m)
+                    row["month_label"] = elite_month_label(row.get("month"))
+                    owner["mentions"].append(row)
         roots = []
         for p in prompts:
             if p["parent_id"] is None:
@@ -577,6 +632,17 @@ class Database:
         row = self.conn.execute(
             "SELECT brand_id FROM elite_prompts WHERE id = ?", (prompt_id,)).fetchone()
         return row["brand_id"] if row else None
+
+    def elite_prompt_parent(self, prompt_id):
+        """The prompt's parent id, or None for a target prompt (and for a missing prompt)."""
+        row = self.conn.execute(
+            "SELECT parent_id FROM elite_prompts WHERE id = ?", (prompt_id,)).fetchone()
+        return row["parent_id"] if row else None
+
+    def elite_mention_prompt(self, mention_id):
+        row = self.conn.execute(
+            "SELECT prompt_id FROM elite_mentions WHERE id = ?", (mention_id,)).fetchone()
+        return row["prompt_id"] if row else None
 
     def elite_mention_brand(self, mention_id):
         row = self.conn.execute(
@@ -2203,6 +2269,14 @@ class Database:
             if col not in cols:
                 self.conn.execute(sql)
                 self.conn.commit()
+
+        # FU304 — elite mentions carry the month they count for. FU303 shipped the table
+        # without it, so prod already has rows: ALTER rather than recreate.
+        em_cols = [r[1] for r in self.conn.execute(
+            "PRAGMA table_info(elite_mentions)").fetchall()]
+        if em_cols and "month" not in em_cols:
+            self.conn.execute("ALTER TABLE elite_mentions ADD COLUMN month TEXT")
+            self.conn.commit()
 
         # Subreddit owner migration
         sub_cols = [r[1] for r in self.conn.execute("PRAGMA table_info(subreddits)").fetchall()]

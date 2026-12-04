@@ -16126,14 +16126,22 @@ def _elite_guard(brand_id, need_admin):
     return cid, is_admin, db
 
 
-def _elite_back(brand_id, is_admin, cid, err=None):
+def _elite_back(brand_id, is_admin, cid, err=None, open_ids=()):
     """Back to the page, carrying any validation message in the query string — the portal
-    has no flash-message machinery and this is not worth introducing one for."""
-    params = {}
+    has no flash-message machinery and this is not worth introducing one for.
+
+    FU304: the cards are collapsed by default, so a write would otherwise bounce the operator
+    back to a shut page with no sign of what they just added. `open_ids` rides along and the
+    page re-opens those prompts.
+    """
+    params = []
     if is_admin:
-        params['as'] = cid
+        params.append(('as', cid))
     if err:
-        params['err'] = err
+        params.append(('err', err))
+    for pid in open_ids or ():
+        if pid:
+            params.append(('open', pid))
     qs = ('?' + _elite_urlencode(params)) if params else ''
     return redirect(f"/portal/brand/{brand_id}/elite{qs}")
 
@@ -16152,10 +16160,12 @@ def portal_brand_elite(brand_id):
         tree = db.elite_tree(brand_id)
         n_mentions = sum(len(p["mentions"]) + sum(len(c["mentions"]) for c in p["children"])
                          for p in tree)
+        open_ids = {int(v) for v in request.args.getlist('open') if v.isdigit()}
         return render_template(
             'portal/elite.html',
             client=db.get_client(cid), brand=dict(brand_row),
             tree=tree, n_mentions=n_mentions, is_admin_view=is_admin,
+            open_ids=open_ids,
             err=request.args.get('err'),
         )
     finally:
@@ -16167,14 +16177,19 @@ def portal_brand_elite(brand_id):
 def portal_elite_add_prompt(brand_id):
     cid, is_admin, db = _elite_guard(brand_id, need_admin=True)
     try:
-        parent_id = (request.form.get('parent_id') or '').strip()
-        err = None
-        try:
-            db.elite_add_prompt(brand_id, request.form.get('title'),
-                                int(parent_id) if parent_id else None)
-        except ValueError as e:
-            err = str(e)
-        return _elite_back(brand_id, is_admin, cid, err)
+        raw_parent = (request.form.get('parent_id') or '').strip()
+        # A non-numeric parent is an error, not "no parent": silently filing a fan-out
+        # prompt as a second target is the kind of wrong that looks like it worked.
+        parent_id = int(raw_parent) if raw_parent.isdigit() else None
+        err, new_id = None, None
+        if raw_parent and parent_id is None:
+            err = 'parent prompt not found'
+        else:
+            try:
+                new_id = db.elite_add_prompt(brand_id, request.form.get('title'), parent_id)
+            except ValueError as e:
+                err = str(e)
+        return _elite_back(brand_id, is_admin, cid, err, (parent_id, new_id))
     finally:
         db.close()
 
@@ -16196,10 +16211,12 @@ def portal_elite_add_mention(prompt_id):
             db.elite_add_mention(prompt_id, request.form.get('kind'),
                                  request.form.get('url'),
                                  request.form.get('label'),
-                                 request.form.get('published_at'))
+                                 request.form.get('published_at'),
+                                 request.form.get('month'))
         except ValueError as e:
             err = str(e)
-        return _elite_back(brand_id, is_admin, cid, err)
+        return _elite_back(brand_id, is_admin, cid, err,
+                           (db.elite_prompt_parent(prompt_id), prompt_id))
     finally:
         db.close()
 
@@ -16234,8 +16251,10 @@ def portal_elite_delete_mention(mention_id):
         return abort(404)
     cid, is_admin, db = _elite_guard(brand_id, need_admin=True)
     try:
+        prompt_id = db.elite_mention_prompt(mention_id)
         db.elite_delete_mention(mention_id)
-        return _elite_back(brand_id, is_admin, cid)
+        return _elite_back(brand_id, is_admin, cid, None,
+                           (db.elite_prompt_parent(prompt_id), prompt_id))
     finally:
         db.close()
 

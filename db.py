@@ -55,6 +55,27 @@ def elite_month_label(month):
     return f"{_ELITE_MONTH_NAMES[int(m.group(2)) - 1]} {int(m.group(1))}"
 
 
+def elite_upvotes(value):
+    """FU305 — a mention's score, as an integer or None when blank.
+
+    Entered by hand like everything else on this page, so it takes what a person types:
+    "1,204", a leading "+", surrounding space. A negative score is a real Reddit score and is
+    kept. Anything else is a ValueError — a score stored as text cannot be totalled or sorted,
+    and nothing downstream would notice it had happened.
+    """
+    if value is None:
+        return None
+    v = str(value).strip().replace(",", "").replace("\u2212", "-")
+    if v.startswith("+"):
+        v = v[1:].strip()
+    if not v:
+        return None
+    try:
+        return int(v)
+    except ValueError:
+        raise ValueError(f"upvotes must be a whole number (got {value!r})")
+
+
 def _sanitize_blog_fields(fields, where=""):
     """Run the shared context-free blog guards over a {column: value} dict. Never raises; on ANY
     failure the values are returned untouched — a save must never fail because a scrub did."""
@@ -263,6 +284,7 @@ class Database:
                 label        TEXT,
                 published_at TEXT,                   -- YYYY-MM-DD, as entered
                 month        TEXT,                   -- YYYY-MM, the month it counts for
+                upvotes      INTEGER,                -- score as last recorded, by hand
                 created_at   TEXT DEFAULT (datetime('now'))
             );
             CREATE INDEX IF NOT EXISTS idx_elite_mentions_prompt ON elite_mentions(prompt_id);
@@ -563,13 +585,16 @@ class Database:
         return cur.lastrowid
 
     def elite_add_mention(self, prompt_id, kind, url, label=None, published_at=None,
-                          month=None):
+                          month=None, upvotes=None):
         """Attach a post or comment to a prompt at either level.
 
         `month` (FU304) is the month the mention counts for, normalised to YYYY-MM. Left
         blank it is taken from the publish date, which is what the operator would have typed
         anyway; an explicit month always wins, because the month we report a mention in is
         not always the month it went live.
+
+        `upvotes` (FU305) is the score as last checked by hand. There is no code path that
+        updates it afterwards, by design — see tests/test_fu305.py.
         """
         kind = (kind or "").strip().lower()
         if kind not in self.ELITE_KINDS:
@@ -588,9 +613,11 @@ class Database:
             except ValueError:
                 month = None      # a free-text publish date must not reject the mention
         cur = self.conn.execute(
-            "INSERT INTO elite_mentions (prompt_id, kind, url, label, published_at, month) "
-            "VALUES (?, ?, ?, ?, ?, ?)",
-            (prompt_id, kind, url, (label or "").strip() or None, published_at, month))
+            "INSERT INTO elite_mentions "
+            "(prompt_id, kind, url, label, published_at, month, upvotes) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (prompt_id, kind, url, (label or "").strip() or None, published_at, month,
+             elite_upvotes(upvotes)))
         self.conn.commit()
         return cur.lastrowid
 
@@ -2270,13 +2297,18 @@ class Database:
                 self.conn.execute(sql)
                 self.conn.commit()
 
-        # FU304 — elite mentions carry the month they count for. FU303 shipped the table
-        # without it, so prod already has rows: ALTER rather than recreate.
+        # FU304/FU305 — elite mentions carry the month they count for and the score as last
+        # recorded. FU303 shipped the table without either and prod already has rows, so
+        # they arrive by ALTER rather than a recreate.
         em_cols = [r[1] for r in self.conn.execute(
             "PRAGMA table_info(elite_mentions)").fetchall()]
-        if em_cols and "month" not in em_cols:
-            self.conn.execute("ALTER TABLE elite_mentions ADD COLUMN month TEXT")
-            self.conn.commit()
+        if em_cols:
+            for col, sql in (("month", "ALTER TABLE elite_mentions ADD COLUMN month TEXT"),
+                             ("upvotes",
+                              "ALTER TABLE elite_mentions ADD COLUMN upvotes INTEGER")):
+                if col not in em_cols:
+                    self.conn.execute(sql)
+                    self.conn.commit()
 
         # Subreddit owner migration
         sub_cols = [r[1] for r in self.conn.execute("PRAGMA table_info(subreddits)").fetchall()]

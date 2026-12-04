@@ -70,6 +70,11 @@
     {% if kids %}
     <span class="chip chip-sub">{{ kids | length }} fan-out prompt{{ '' if kids | length == 1 else 's' }}</span>
     {% endif %}
+    {% set scored = mentions | selectattr('upvotes', 'ne', none) | list %}
+    {% if scored %}
+    {# Plain text, not a chip: four chips on one line and the eye stops reading them. #}
+    <span class="text-xs text-slate-500">▲ {{ "{:,}".format(scored | sum(attribute='upvotes')) }}</span>
+    {% endif %}
     {% if dated %}
       {% set oldest = (dated | first).month_label %}
       {% set newest = (dated | last).month_label %}
@@ -83,7 +88,7 @@
   {% if prompt.mentions %}
   <table class="report-table mt-3">
     <thead>
-      <tr><th>Type</th><th>Link</th><th>Month</th><th>Published</th>{% if is_admin_view %}<th></th>{% endif %}</tr>
+      <tr><th>Type</th><th>Link</th><th>Upvotes</th><th>Month</th><th>Published</th>{% if is_admin_view %}<th></th>{% endif %}</tr>
     </thead>
     <tbody>
       {% for m in prompt.mentions %}
@@ -93,6 +98,9 @@
           <a href="{{ m.url }}" target="_blank" rel="noopener noreferrer"
              class="text-teal-700 hover:underline break-all">{{ m.label or m.url }}</a>
           {% if m.label %}<div class="text-xs text-slate-400 break-all mt-0.5">{{ m.url }}</div>{% endif %}
+        </td>
+        <td data-label="Upvotes" class="whitespace-nowrap font-medium text-slate-700">
+          {% if m.upvotes is not none %}<span class="text-slate-400">▲</span> {{ "{:,}".format(m.upvotes) }}{% else %}<span class="text-slate-400 font-normal">—</span>{% endif %}
         </td>
         <td data-label="Month" class="whitespace-nowrap">
           {% if m.month_label %}<span class="chip chip-live">{{ m.month_label }}</span>{% else %}<span class="text-slate-400">—</span>{% endif %}
@@ -125,6 +133,9 @@
            class="flex-1 min-w-[220px] px-3 py-2 rounded-lg border border-slate-200 text-sm">
     <input name="label" placeholder="label (optional)"
            class="min-w-[140px] px-3 py-2 rounded-lg border border-slate-200 text-sm">
+    <input name="upvotes" type="number" step="1" placeholder="upvotes"
+           title="Upvotes, as last checked"
+           class="w-[110px] px-3 py-2 rounded-lg border border-slate-200 text-sm">
     <input name="published_at" type="date" title="Publish date"
            class="px-3 py-2 rounded-lg border border-slate-200 text-sm">
     <input name="month" type="month" title="Month it counts for (defaults to the publish month)"

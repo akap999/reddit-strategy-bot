@@ -16212,7 +16212,8 @@ def portal_elite_add_mention(prompt_id):
                                  request.form.get('url'),
                                  request.form.get('label'),
                                  request.form.get('published_at'),
-                                 request.form.get('month'))
+                                 request.form.get('month'),
+                                 request.form.get('upvotes'))
         except ValueError as e:
             err = str(e)
         return _elite_back(brand_id, is_admin, cid, err,

@@ -30,9 +30,13 @@
   </p>
 </div>
 
-{% if err %}
-<div class="mb-4 p-3 rounded-lg bg-amber-50 border border-amber-200 text-sm text-amber-900">{{ err }}</div>
-{% endif %}
+{# FU309 — #elite-err and #elite-list are the two hooks the no-reload script swaps. Both
+   exist whether or not they have anything in them. #}
+<div id="elite-err">
+  {% if err %}
+  <div class="mb-4 p-3 rounded-lg bg-amber-50 border border-amber-200 text-sm text-amber-900">{{ err }}</div>
+  {% endif %}
+</div>
 
 {% if is_admin_view %}
 <form method="post" action="/portal/brand/{{ brand.id }}/elite/prompts{{ qs }}"
@@ -46,6 +50,7 @@
 </form>
 {% endif %}
 
+<div id="elite-list">
 {% if not tree %}
 <div class="stat-card text-center py-16">
   <div class="mx-auto mb-4" style="width:64px;height:64px;border-radius:12px;background:var(--accent-soft);display:flex;align-items:center;justify-content:center;font-size:24px;">★</div>
@@ -177,7 +182,7 @@
 
 {% for p in tree %}
 {% set all_m = p.mentions + (p.children | sum(attribute='mentions', start=[])) %}
-<details class="stat-card mb-4 elite-card" {% if p.id in open_ids %}open{% endif %}>
+<details class="stat-card mb-4 elite-card" data-prompt-id="{{ p.id }}" {% if p.id in open_ids %}open{% endif %}>
   <summary>
     <div class="flex items-start gap-3">
       <span class="elite-caret mt-1">▶</span>
@@ -199,7 +204,7 @@
      prompts scannable; a fan-out is already behind a shut target, and shutting it too hid its
      own "add a post or comment" and "delete this prompt" controls well enough that they read
      as missing features. Still collapsible by hand. #}
-  <details class="mt-5 pl-4 border-l-2 border-slate-100 elite-card" open>
+  <details class="mt-5 pl-4 border-l-2 border-slate-100 elite-card" data-prompt-id="{{ c.id }}" open>
     <summary class="hover:bg-slate-50 rounded-md -ml-1 pl-1 py-1">
       <div class="flex items-start gap-3">
         <span class="elite-caret mt-1 text-xs">▶</span>
@@ -244,21 +249,93 @@
   {% endif %}
 </details>
 {% endfor %}
+</div>{# /#elite-list #}
 {% endblock %}
 
 {% block scripts %}
 <script>
-  // Expand/collapse every prompt at once. Nothing else on the page depends on this, so a
-  // browser with JS off still gets working per-card carets.
-  (function () {
-    var btn = document.getElementById('elite-toggle-all');
+/* FU309 — add and remove without reloading the page.
+ *
+ * Progressive enhancement, deliberately: the forms are ordinary POSTs that work on their own
+ * and every server-side test drives them that way. This script intercepts the submit, posts
+ * the same form with fetch, and swaps in the #elite-list the server sends back. The server
+ * does identical work either way — what is saved is the NAVIGATION, which is what was
+ * costing the operator their scroll position and the open/shut state of every other card.
+ *
+ * ELITE_FORM_RE is also read by tests/test_fu309.py and applied to every form on the page, so
+ * a control added later cannot quietly fall outside the enhancement.
+ */
+var ELITE_FORM_RE = /\/portal\/(?:brand\/\d+\/)?elite\/(?:prompts|mentions)(?:[\/?]|$)/;
+
+(function () {
+  var list = document.getElementById('elite-list');
+  var errBox = document.getElementById('elite-err');
+
+  /* Expand/collapse all. Delegated rather than bound, because the button is one of the
+   * elements a swap replaces. */
+  document.addEventListener('click', function (e) {
+    var btn = e.target.closest && e.target.closest('#elite-toggle-all');
     if (!btn) return;
-    btn.addEventListener('click', function () {
-      var cards = document.querySelectorAll('details.elite-card');
-      var expand = btn.textContent.trim() === 'Expand all';
-      cards.forEach(function (d) { d.open = expand; });
-      btn.textContent = expand ? 'Collapse all' : 'Expand all';
+    var expand = btn.textContent.trim() === 'Expand all';
+    document.querySelectorAll('details.elite-card').forEach(function (d) { d.open = expand; });
+    btn.textContent = expand ? 'Collapse all' : 'Expand all';
+  });
+
+  if (!list || !errBox || !window.fetch || !window.DOMParser || !window.FormData) return;
+
+  function snapshot() {
+    var state = {};
+    list.querySelectorAll('details[data-prompt-id]').forEach(function (d) {
+      state[d.getAttribute('data-prompt-id')] = d.open;
     });
-  })();
+    return state;
+  }
+
+  /* Cards the operator had open stay open; a card that was not there before keeps whatever
+   * the server rendered, which is how a newly added prompt comes back open. */
+  function restore(state) {
+    list.querySelectorAll('details[data-prompt-id]').forEach(function (d) {
+      var id = d.getAttribute('data-prompt-id');
+      if (Object.prototype.hasOwnProperty.call(state, id)) d.open = state[id];
+    });
+  }
+
+  document.addEventListener('submit', function (e) {
+    if (e.defaultPrevented) return;          /* a declined confirm() already stopped this */
+    var form = e.target;
+    if (!form || form.tagName !== 'FORM') return;
+    if ((form.method || '').toLowerCase() !== 'post') return;
+    if (!ELITE_FORM_RE.test(form.getAttribute('action') || '')) return;
+
+    e.preventDefault();
+    var btn = form.querySelector('button[type="submit"], button:not([type])');
+    if (btn) btn.disabled = true;
+    var before = snapshot();
+
+    fetch(form.action, {
+      method: 'POST',
+      body: new FormData(form),
+      credentials: 'same-origin',
+      headers: { 'X-Requested-With': 'fetch' }
+    }).then(function (res) {
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return res.text();
+    }).then(function (html) {
+      var doc = new DOMParser().parseFromString(html, 'text/html');
+      var freshList = doc.getElementById('elite-list');
+      var freshErr = doc.getElementById('elite-err');
+      if (!freshList) throw new Error('no #elite-list in the response');
+      list.innerHTML = freshList.innerHTML;
+      errBox.innerHTML = freshErr ? freshErr.innerHTML : '';
+      restore(before);
+      if (btn) btn.disabled = false;
+    }).catch(function () {
+      /* Anything unexpected — offline, a redirect to the login page, a changed response —
+       * falls back to the ordinary round trip rather than losing the operator's input. */
+      if (btn) btn.disabled = false;
+      form.submit();
+    });
+  });
+})();
 </script>
 {% endblock %}

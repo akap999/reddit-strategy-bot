@@ -16138,9 +16138,13 @@ def _elite_visible_cards(cards, is_admin):
     mentions yet, because the card is the way in to the page where mentions are added. Hiding
     it would leave a half-built programme reachable only from the brand page, which is the
     sort of dead end that gets reported as a missing feature.
+
+    The test is `links_total`, not the prompt count, even though FU310 made one prompt one
+    mention: a prompt with nothing attached to it yet is a card of zeroes to a client, which
+    is what this filter exists to remove.
     """
     return [c for c in cards
-            if c['mentions_total'] or (is_admin and c['targets_total'])]
+            if c['links_total'] or (is_admin and c['targets_total'])]
 
 
 def _elite_back(brand_id, is_admin, cid, err=None, open_ids=()):

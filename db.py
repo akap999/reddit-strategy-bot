@@ -685,8 +685,15 @@ class Database:
         each brand right now", and a month filter here would hide the live mentions that
         happen to be older than the window.
 
-        Counts are of EFFECTIVELY active prompts, so a fan-out under a paused target does not
-        keep counting — a card claiming twelve active mentions under a target we stopped
+        WHAT COUNTS AS ONE (FU310). An elite mention is a PROMPT we maintain, not each post or
+        comment under it: `targets_active` is the headline "active mentions" and
+        `fanouts_active` the fan-out queries beside it, two disjoint groups that together are
+        every prompt. The posts and comments are counted separately as `links_active` /
+        `links_total`, which is a detail and not the headline — counting them as mentions made
+        a brand with two prompts read as seven.
+
+        Counts are of EFFECTIVELY active prompts, so a fan-out under an inactive target does
+        not keep counting — a card claiming twelve active mentions under a target we stopped
         maintaining is worse than no card.
         """
         brands = [dict(r) for r in self.conn.execute(
@@ -695,7 +702,7 @@ class Database:
             "ORDER BY b.name COLLATE NOCASE", (client_id,)).fetchall()]
         if not brands:
             return []
-        cards = {b["id"]: dict(b, mentions_active=0, mentions_total=0, fanouts_active=0,
+        cards = {b["id"]: dict(b, links_active=0, links_total=0, fanouts_active=0,
                                fanouts_total=0, targets_active=0, targets_total=0)
                  for b in brands}
         marks = ",".join("?" * len(brands))
@@ -728,9 +735,9 @@ class Database:
                 card = cards.get(owner["brand_id"]) if owner else None
                 if not card:
                     continue
-                card["mentions_total"] += r["n"]
+                card["links_total"] += r["n"]
                 if eff.get(r["prompt_id"]):
-                    card["mentions_active"] += r["n"]
+                    card["links_active"] += r["n"]
         return [cards[b["id"]] for b in brands]
 
     def elite_prompt_parent(self, prompt_id):

@@ -123,9 +123,13 @@ def test_a_client_with_nothing_maintained_gets_the_empty_state(env):
 
 
 def test_the_counts_on_a_card_are_unchanged_by_the_filter(env):
+    """Stocked has one target and one fan-out, with one post and one comment between them.
+    Since FU310 the two tiles count PROMPTS, so both read 1, and the two posts and comments
+    are the footer line — asserted here so a filter change cannot quietly zero the card."""
     html = _get(env, "/portal/elite", admin=False)
     nums = re.findall(r'tabular-nums;">(\d+)</div>', html)
-    assert nums[:2] == ["2", "1"], "2 active mentions, 1 active fan-out for Stocked"
+    assert nums[:2] == ["1", "1"], "1 active target prompt, 1 active fan-out for Stocked"
+    assert "2 posts &amp; comments" in html
 
 
 # ── the vocabulary and the tag ────────────────────────────────────────────────────────────────

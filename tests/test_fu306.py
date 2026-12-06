@@ -3,6 +3,10 @@ an active/paused switch for the admin.
 
 Three decisions, all the operator's, and each with a failure mode worth designing out:
 
+FU310 renamed the link counts this file asserts: `links_active` / `links_total` are the posts
+and comments, and the card's headline "active mentions" is `targets_active` — one prompt, one
+mention. The effective-active rule these tests pin is unchanged, and still governs both.
+
   * NO MONTH BUCKETING on the landing page. The elite mentions worth the most are usually the
     oldest ones still live, so a month window would hide exactly the wrong rows. Tested as
     "a mention from years ago still counts", which is the part that would break if someone
@@ -106,12 +110,12 @@ def test_a_card_per_brand_with_active_counts(env):
         cards = d.elite_brand_cards(env["cid"])
         assert [c["name"] for c in cards] == ["Aster", "Koru"], "one card per brand, by name"
         koru = _card(cards, "Koru")
-        assert koru["mentions_active"] == 3
+        assert koru["links_active"] == 3
         assert koru["fanouts_active"] == 1
         assert koru["targets_active"] == 1
         # A brand with no elite programme still gets a card, at zero: on the landing page it
         # is the prompt to start one.
-        assert _card(cards, "Aster")["mentions_total"] == 0
+        assert _card(cards, "Aster")["links_total"] == 0
     finally:
         d.close()
 
@@ -134,7 +138,7 @@ def test_a_years_old_mention_still_counts(env):
         pid = d.elite_add_prompt(env["koru"], "t")
         d.elite_add_mention(pid, "comment", "https://reddit.com/old", month="2019-01",
                             published_at="2019-01-20")
-        assert _card(d.elite_brand_cards(env["cid"]), "Koru")["mentions_active"] == 1
+        assert _card(d.elite_brand_cards(env["cid"]), "Koru")["links_active"] == 1
     finally:
         d.close()
 
@@ -145,11 +149,11 @@ def test_pausing_a_target_pauses_everything_under_it(env):
     try:
         d.elite_set_active(target, False)
         koru = _card(d.elite_brand_cards(env["cid"]), "Koru")
-        assert koru["mentions_active"] == 0, "the fan-out's mention is still counting"
+        assert koru["links_active"] == 0, "the fan-out's mention is still counting"
         assert koru["fanouts_active"] == 0, "a fan-out under a paused target is not active"
         assert koru["targets_active"] == 0
         # Nothing was deleted or moved: pause is a label, not a bin.
-        assert koru["mentions_total"] == 3 and koru["fanouts_total"] == 1
+        assert koru["links_total"] == 3 and koru["fanouts_total"] == 1
     finally:
         d.close()
 
@@ -160,7 +164,7 @@ def test_pausing_a_fan_out_leaves_its_target_alone(env):
     try:
         d.elite_set_active(child, False)
         koru = _card(d.elite_brand_cards(env["cid"]), "Koru")
-        assert koru["mentions_active"] == 2, "only the child's mention should drop out"
+        assert koru["links_active"] == 2, "only the child's mention should drop out"
         assert koru["fanouts_active"] == 0
         assert koru["targets_active"] == 1
     finally:
@@ -173,7 +177,7 @@ def test_resuming_puts_the_counts_back(env):
     try:
         d.elite_set_active(target, False)
         d.elite_set_active(target, True)
-        assert _card(d.elite_brand_cards(env["cid"]), "Koru")["mentions_active"] == 3
+        assert _card(d.elite_brand_cards(env["cid"]), "Koru")["links_active"] == 3
     finally:
         d.close()
 
@@ -216,7 +220,7 @@ def test_prompts_that_predate_the_switch_are_active(env):
     try:
         assert "active" in [r[1] for r in
                             d.conn.execute("PRAGMA table_info(elite_prompts)").fetchall()]
-        assert _card(d.elite_brand_cards(env["cid"]), "Koru")["mentions_active"] == 1
+        assert _card(d.elite_brand_cards(env["cid"]), "Koru")["links_active"] == 1
     finally:
         d.close()
 

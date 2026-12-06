@@ -3,7 +3,11 @@
    and `is_admin_view`.
 
    No month bucketing anywhere on this card by decision: the mentions worth the most are
-   usually the oldest ones still live, and a month filter hides exactly those. #}
+   usually the oldest ones still live, and a month filter hides exactly those.
+
+   FU310 — one mention is one PROMPT. The two numbers are target prompts and fan-out prompts:
+   disjoint, and together every prompt on the brand's page. The posts and comments live in the
+   footer line, where they inform without being mistaken for the mention count. #}
 {% set qs = ('?as=' + client.id|string) if is_admin_view else '' %}
 <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
   {% for c in cards %}
@@ -13,12 +17,12 @@
       <span class="text-slate-300 group-hover:text-teal-600">→</span>
     </div>
 
-    {% if not c.targets_total and not c.mentions_total %}
+    {% if not c.targets_total and not c.links_total %}
     <p class="mt-3 text-sm text-slate-400">No elite mentions yet.</p>
     {% else %}
     <div class="mt-4 grid grid-cols-2 gap-3">
       <div>
-        <div class="text-2xl font-semibold text-slate-900" style="font-variant-numeric: tabular-nums;">{{ c.mentions_active }}</div>
+        <div class="text-2xl font-semibold text-slate-900" style="font-variant-numeric: tabular-nums;">{{ c.targets_active }}</div>
         <div class="mt-0.5 text-xs font-medium text-slate-500 uppercase tracking-wider">Active mentions</div>
       </div>
       <div>
@@ -27,9 +31,9 @@
       </div>
     </div>
     <div class="mt-3 pt-3 border-t border-slate-100 text-xs text-slate-400">
-      {{ c.targets_active }} of {{ c.targets_total }} target prompt{{ '' if c.targets_total == 1 else 's' }} active
-      {% set inactive_mentions = c.mentions_total - c.mentions_active %}
-      {% if inactive_mentions %}<span class="text-slate-400"> · {{ inactive_mentions }} mention{{ '' if inactive_mentions == 1 else 's' }} inactive</span>{% endif %}
+      {% if c.links_total == 1 %}1 post or comment{% else %}{{ c.links_total }} posts &amp; comments{% endif %}
+      {% set inactive_prompts = (c.targets_total - c.targets_active) + (c.fanouts_total - c.fanouts_active) %}
+      {% if inactive_prompts %}<span class="text-slate-400"> · {{ inactive_prompts }} prompt{{ '' if inactive_prompts == 1 else 's' }} inactive</span>{% endif %}
     </div>
     {% endif %}
   </a>

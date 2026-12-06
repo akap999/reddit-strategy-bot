@@ -16027,9 +16027,9 @@ def portal_dashboard():
         # JS can slice/filter without another round-trip.
         brand_rows = db.get_report_aggregate_for_client(cid)
         # FU306 — elite mentions on the dashboard itself, not only behind a nav item: the
-        # cards are dropped entirely when there is no elite programme for this client.
-        elite_cards = [c for c in db.elite_brand_cards(cid) if c['mentions_total']
-                       or c['targets_total']]
+        # cards are dropped entirely when there is no elite programme for this client, and
+        # the same rule picks them as on the landing page (FU308).
+        elite_cards = _elite_visible_cards(db.elite_brand_cards(cid), is_admin)
         return render_template(
             'portal/dashboard.html',
             client=client, months=months,
@@ -16131,6 +16131,18 @@ def _elite_guard(brand_id, need_admin):
     return cid, is_admin, db
 
 
+def _elite_visible_cards(cards, is_admin):
+    """FU308 — a brand with no elite mentions gets no card.
+
+    The exception is deliberate: an admin keeps a card for a brand that has prompts but no
+    mentions yet, because the card is the way in to the page where mentions are added. Hiding
+    it would leave a half-built programme reachable only from the brand page, which is the
+    sort of dead end that gets reported as a missing feature.
+    """
+    return [c for c in cards
+            if c['mentions_total'] or (is_admin and c['targets_total'])]
+
+
 def _elite_back(brand_id, is_admin, cid, err=None, open_ids=()):
     """Back to the page, carrying any validation message in the query string — the portal
     has no flash-message machinery and this is not worth introducing one for.
@@ -16164,7 +16176,8 @@ def portal_elite_home():
     try:
         return render_template(
             'portal/elite_home.html',
-            client=db.get_client(cid), cards=db.elite_brand_cards(cid),
+            client=db.get_client(cid),
+            cards=_elite_visible_cards(db.elite_brand_cards(cid), is_admin),
             is_admin_view=is_admin,
         )
     finally:

@@ -62,16 +62,27 @@
 </div>
 {% endif %}
 
-{# Pause/resume. The label reads from `active`, the prompt's own stored flag, not from
-   `eff_active`: a fan-out under a paused target shows as paused but its own switch is still
-   on, and a button labelled "Resume" that changes nothing visible would be a lie. #}
+{# The switch. Its label reads from `active`, the prompt's own stored flag, not from
+   `eff_active`: a fan-out under an inactive target shows as inactive while its own flag is
+   still on, and a button offering to "Mark active" something it would not change is a lie. #}
 {% macro active_toggle(prompt) %}
   <form method="post" action="/portal/elite/prompts/{{ prompt.id }}/active{{ qs }}">
     <input type="hidden" name="active" value="{{ '0' if prompt.active else '1' }}">
     <button class="text-xs text-slate-500 hover:text-slate-900" type="submit">
-      {{ 'Pause prompt' if prompt.active else 'Resume prompt' }}
+      {{ 'Mark inactive' if prompt.active else 'Mark active' }}
     </button>
   </form>
+{% endmacro %}
+
+{# The state tag, shown to clients as well as admins and in BOTH states: a prompt with no tag
+   at all would leave the client guessing whether the label is missing or the prompt is fine. #}
+{% macro state_tag(prompt, is_child=False) %}
+  {% if prompt.eff_active %}
+  <span class="chip chip-live ml-1">Active</span>
+  {% else %}
+  <span class="chip chip-sub ml-1"
+        title="{{ 'Its target prompt is inactive' if is_child and prompt.active else 'Not currently maintained' }}">Inactive</span>
+  {% endif %}
 {% endmacro %}
 
 {# A prompt's summary line must say what is inside without being opened: how many posts and
@@ -173,7 +184,7 @@
       <div class="flex-1 min-w-0">
         <div class="text-xs font-medium text-slate-500 uppercase tracking-wider">
           Target prompt
-          {% if not p.eff_active %}<span class="chip chip-sub ml-1">paused</span>{% endif %}
+          {{ state_tag(p) }}
         </div>
         <h2 class="elite-title text-lg font-semibold mt-0.5 {{ 'text-slate-400' if not p.eff_active else 'text-slate-900' }}">{{ p.title }}</h2>
         {{ summary_chips(all_m, p.children) }}
@@ -195,10 +206,7 @@
         <div class="flex-1 min-w-0">
           <div class="text-xs font-medium text-slate-400 uppercase tracking-wider">
             Fan-out prompt
-            {% if not c.eff_active %}
-            <span class="chip chip-sub ml-1"
-                  title="{{ 'Its target prompt is paused' if c.active else 'Paused' }}">paused</span>
-            {% endif %}
+            {{ state_tag(c, is_child=True) }}
           </div>
           <h3 class="elite-title text-base font-semibold mt-0.5 {{ 'text-slate-400' if not c.eff_active else 'text-slate-800' }}">{{ c.title }}</h3>
           {{ summary_chips(c.mentions, none) }}

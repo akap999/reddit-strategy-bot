@@ -223,11 +223,13 @@ def test_prompts_that_predate_the_switch_are_active(env):
 
 # ── the landing page ──────────────────────────────────────────────────────────────────────────
 def test_the_landing_page_shows_a_card_per_brand(env):
+    """Aster has no elite mentions and is left off by FU308; this test covers the card that
+    IS there, and that another client's brand never is."""
     _seed(env)
     for admin in (False, True):
         html = _client(env, admin=admin).get(
             f"/portal/elite{_q(env, admin)}").get_data(as_text=True)
-        assert "Koru" in html and "Aster" in html
+        assert "Koru" in html
         assert "Active mentions" in html and "Active fan-outs" in html
         assert f'href="/portal/brand/{env["koru"]}/elite' in html, "a card must open its brand"
         assert "Somebody Else" not in html
@@ -278,15 +280,15 @@ def test_only_an_admin_can_pause(env):
         d.close()
 
 
-def test_the_admin_can_pause_and_resume_through_the_page(env):
+def test_the_admin_can_mark_inactive_and_active_through_the_page(env):
     target, _child = _seed(env)
     c = _client(env, admin=True)
     q = _q(env, True)
 
     html = c.post(f"/portal/elite/prompts/{target}/active{q}",
                   data={"active": "0"}, follow_redirects=True).get_data(as_text=True)
-    assert "paused" in html
-    assert "Resume prompt" in html, "the button should now offer the other direction"
+    assert "Inactive" in html
+    assert "Mark active" in html, "the button should now offer the other direction"
     d = _open(env["db_path"])
     try:
         assert d.elite_tree(env["koru"])[0]["active"] == 0
@@ -295,7 +297,7 @@ def test_the_admin_can_pause_and_resume_through_the_page(env):
 
     html = c.post(f"/portal/elite/prompts/{target}/active{q}",
                   data={"active": "1"}, follow_redirects=True).get_data(as_text=True)
-    assert "Pause prompt" in html
+    assert "Mark inactive" in html
     d = _open(env["db_path"])
     try:
         assert d.elite_tree(env["koru"])[0]["active"] == 1
@@ -303,7 +305,7 @@ def test_the_admin_can_pause_and_resume_through_the_page(env):
         d.close()
 
 
-def test_a_paused_prompt_and_its_mentions_stay_on_the_page_for_the_client(env):
+def test_an_inactive_prompt_and_its_mentions_stay_on_the_page_for_the_client(env):
     target, _child = _seed(env)
     d = _open(env["db_path"])
     d.elite_set_active(target, False)
@@ -315,8 +317,8 @@ def test_a_paused_prompt_and_its_mentions_stay_on_the_page_for_the_client(env):
     # On the target's own summary line, not merely somewhere in the page: the fan-out's chip
     # carries the word "paused" in a tooltip and passed this on its own.
     summary = re.search(r"<summary>(.*?)</summary>", html, re.S).group(1)
-    assert re.search(r'class="chip[^"]*"[^>]*>\s*paused\s*<', summary), \
-        "the paused target is not marked as paused"
+    assert re.search(r'class="chip[^"]*"[^>]*>\s*Inactive\s*<', summary), \
+        "the inactive target is not tagged as inactive"
 
 
 def test_another_clients_prompt_cannot_be_paused(env):
@@ -345,7 +347,10 @@ def test_the_landing_page_is_scoped_to_the_acting_client(env):
     the client id the session resolves to."""
     _seed(env)
     d = _open(env["db_path"])
-    d.elite_add_prompt(env["theirs"], "their prompt")
+    pid = d.elite_add_prompt(env["theirs"], "their prompt")
+    # With a mention, so the card survives FU308's "no mentions, no card" rule and the
+    # assertion below is about scoping rather than about an empty brand.
+    d.elite_add_mention(pid, "post", "https://reddit.com/theirs")
     d.close()
     html = _client(env, admin=False, as_client=env["other"]).get(
         "/portal/elite").get_data(as_text=True)
@@ -353,14 +358,14 @@ def test_the_landing_page_is_scoped_to_the_acting_client(env):
     assert "Somebody Else" in html
 
 
-def test_a_fan_outs_own_switch_still_reads_pause_while_its_target_is_paused(env):
+def test_a_fan_outs_own_switch_still_offers_inactive_while_its_target_is(env):
     """The button follows the stored flag, not the effective one. Labelled from `eff_active`
-    it would read "Resume prompt" on a fan-out whose own switch was never touched, and
-    pressing it would change nothing visible."""
+    it would offer "Mark active" on a fan-out whose own flag was never touched, and pressing
+    it would change nothing visible."""
     target, _child = _seed(env)
     c = _client(env, admin=True)
     q = _q(env, True)
     html = c.post(f"/portal/elite/prompts/{target}/active{q}",
                   data={"active": "0"}, follow_redirects=True).get_data(as_text=True)
-    assert html.count("Resume prompt") == 1, "only the paused target offers Resume"
-    assert html.count("Pause prompt") == 1, "the fan-out's own switch is still on"
+    assert html.count("Mark active") == 1, "only the inactive target offers Mark active"
+    assert html.count("Mark inactive") == 1, "the fan-out's own flag is still active"

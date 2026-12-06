@@ -228,14 +228,18 @@ def _seed(env):
         d.close()
 
 
-def test_prompts_render_collapsed_by_default(env):
+def test_target_prompts_render_collapsed_by_default(env):
+    """Targets only. Fan-outs were shut here too at first, and the operator reported their
+    add-a-mention and delete controls as missing features — see FU307. The collapse is for
+    making the LIST of target prompts scannable, and a fan-out is already behind a shut
+    target, so shutting it a second time bought nothing and hid its own controls."""
     _seed(env)
     for admin in (False, True):
         c = _client(env, admin=admin)
         q = f"?as={env['cid']}" if admin else ""
         html = c.get(f"/portal/brand/{env['brand']}/elite{q}").get_data(as_text=True)
         assert not _is_open(html, "target prompt"), "the target card is open on load"
-        assert not _is_open(html, "fan-out prompt"), "the fan-out card is open on load"
+        assert _is_open(html, "fan-out prompt"), "a fan-out inside an open target must be open"
         # Collapsed, but the links are in the document — the detail is one click away, and
         # Ctrl-F / a screen reader still finds it.
         assert "https://reddit.com/a" in html

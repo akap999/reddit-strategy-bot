@@ -140,7 +140,9 @@
 
   {% if is_admin_view %}
   <form method="post" action="/portal/elite/prompts/{{ prompt.id }}/mentions{{ qs }}"
-        class="mt-3 flex flex-wrap items-end gap-2 pt-3 border-t border-slate-100">
+        class="mt-3 pt-3 border-t border-slate-100">
+    <div class="text-xs font-medium text-slate-500 uppercase tracking-wider mb-2">Add a post or comment</div>
+    <div class="flex flex-wrap items-end gap-2">
     <select name="kind" class="px-2 py-2 rounded-lg border border-slate-200 text-sm">
       <option value="post">post</option>
       <option value="comment">comment</option>
@@ -157,6 +159,7 @@
     <input name="month" type="month" title="Month it counts for (defaults to the publish month)"
            class="px-3 py-2 rounded-lg border border-slate-200 text-sm">
     <button class="btn-ghost" type="submit">Add</button>
+    </div>
   </form>
   {% endif %}
 {% endmacro %}
@@ -181,8 +184,12 @@
   {{ mention_rows(p) }}
 
   {% for c in p.children %}
-  <details class="mt-5 pl-4 border-l-2 border-slate-100 elite-card" {% if c.id in open_ids %}open{% endif %}>
-    <summary>
+  {# Open by default, unlike a target. The collapse exists to make a brand's LIST of target
+     prompts scannable; a fan-out is already behind a shut target, and shutting it too hid its
+     own "add a post or comment" and "delete this prompt" controls well enough that they read
+     as missing features. Still collapsible by hand. #}
+  <details class="mt-5 pl-4 border-l-2 border-slate-100 elite-card" open>
+    <summary class="hover:bg-slate-50 rounded-md -ml-1 pl-1 py-1">
       <div class="flex items-start gap-3">
         <span class="elite-caret mt-1 text-xs">▶</span>
         <div class="flex-1 min-w-0">

@@ -47,6 +47,24 @@
   <span id="global-check-progress"></span>
 </div>
 
+<!-- FU306: elite mentions, on the dashboard rather than only behind a nav item. Dropped
+     entirely when the client has no elite programme, so nobody meets an empty section. -->
+{% if elite_cards %}
+<section class="mb-8">
+  <div class="mb-3 flex items-end justify-between flex-wrap gap-2">
+    <div>
+      <h2 class="text-lg font-semibold text-slate-900">Elite mentions</h2>
+      <p class="mt-0.5 text-sm text-slate-500">Maintained over time, not tied to a report month.</p>
+    </div>
+    <a href="/portal/elite{% if is_admin_view %}?as={{ client.id }}{% endif %}"
+       class="text-sm text-slate-500 hover:text-slate-900">View all →</a>
+  </div>
+  {# The shared partial reads `cards`; the dashboard's own variable is `elite_cards` so it
+     cannot collide with the report views' data. #}
+  {% with cards = elite_cards %}{% include "portal/_elite_cards.html" %}{% endwith %}
+</section>
+{% endif %}
+
 <!-- ============= By Month view ============= -->
 <div id="view-month">
 {% if not months %}

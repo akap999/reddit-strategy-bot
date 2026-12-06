@@ -85,6 +85,7 @@
     </a>
     <nav class="flex items-center gap-2">
       <a href="/portal/dashboard{% if is_admin_view %}?as={{ client.id }}{% endif %}" class="px-3 py-2 text-sm rounded-md hover:bg-slate-100">Dashboard</a>
+      <a href="/portal/elite{% if is_admin_view %}?as={{ client.id }}{% endif %}" class="px-3 py-2 text-sm rounded-md hover:bg-slate-100">Elite mentions</a>
       <a href="/portal/account{% if is_admin_view %}?as={{ client.id }}{% endif %}" class="px-3 py-2 text-sm rounded-md hover:bg-slate-100">Account</a>
       {# Sign out always visible. In admin-view mode it also drops
          the as_client_id session so the next request lands on the

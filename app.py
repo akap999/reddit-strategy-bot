@@ -16026,10 +16026,15 @@ def portal_dashboard():
         # "By Brand" tab. JSON-serialized into the template so
         # JS can slice/filter without another round-trip.
         brand_rows = db.get_report_aggregate_for_client(cid)
+        # FU306 — elite mentions on the dashboard itself, not only behind a nav item: the
+        # cards are dropped entirely when there is no elite programme for this client.
+        elite_cards = [c for c in db.elite_brand_cards(cid) if c['mentions_total']
+                       or c['targets_total']]
         return render_template(
             'portal/dashboard.html',
             client=client, months=months,
             brand_rows=brand_rows,
+            elite_cards=elite_cards,
             is_admin_view=is_admin,
         )
     finally:
@@ -16144,6 +16149,47 @@ def _elite_back(brand_id, is_admin, cid, err=None, open_ids=()):
             params.append(('open', pid))
     qs = ('?' + _elite_urlencode(params)) if params else ''
     return redirect(f"/portal/brand/{brand_id}/elite{qs}")
+
+
+@app.route('/portal/elite')
+@client_required
+def portal_elite_home():
+    """FU306 — the elite mentions landing page: one card per brand, no month bucketing.
+
+    The question this page answers is "what are we maintaining for each brand right now",
+    which a month filter would actively get in the way of: the mentions that matter most are
+    usually the oldest ones still live.
+    """
+    cid, is_admin, db = _elite_guard(None, need_admin=False)
+    try:
+        return render_template(
+            'portal/elite_home.html',
+            client=db.get_client(cid), cards=db.elite_brand_cards(cid),
+            is_admin_view=is_admin,
+        )
+    finally:
+        db.close()
+
+
+@app.route('/portal/elite/prompts/<int:prompt_id>/active', methods=['POST'])
+@client_required
+def portal_elite_set_active(prompt_id):
+    """Pause or resume a prompt (admin only). Nothing is deleted: a paused prompt keeps its
+    mentions and stays on the page, it just stops counting as active on the brand cards."""
+    db0 = get_db()
+    try:
+        brand_id = db0.elite_prompt_brand(prompt_id)
+    finally:
+        db0.close()
+    if brand_id is None:
+        return abort(404)
+    cid, is_admin, db = _elite_guard(brand_id, need_admin=True)
+    try:
+        db.elite_set_active(prompt_id, (request.form.get('active') or '').strip() == '1')
+        return _elite_back(brand_id, is_admin, cid, None,
+                           (db.elite_prompt_parent(prompt_id), prompt_id))
+    finally:
+        db.close()
 
 
 @app.route('/portal/brand/<int:brand_id>/elite')

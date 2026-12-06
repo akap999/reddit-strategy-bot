@@ -271,6 +271,9 @@ class Database:
                 brand_id    INTEGER NOT NULL REFERENCES brands(id),
                 parent_id   INTEGER REFERENCES elite_prompts(id),
                 title       TEXT NOT NULL,
+                -- FU306: paused prompts stay visible and keep their mentions; they stop
+                -- counting as active on the brand cards.
+                active      INTEGER NOT NULL DEFAULT 1,
                 created_at  TEXT DEFAULT (datetime('now'))
             );
             CREATE INDEX IF NOT EXISTS idx_elite_prompts_brand ON elite_prompts(brand_id);
@@ -625,12 +628,19 @@ class Database:
         """The whole structure for one brand: target prompts, each with `children`, and
         every prompt carrying its own `mentions`. Two queries, not N+1."""
         prompts = [dict(r) for r in self.conn.execute(
-            "SELECT * FROM elite_prompts WHERE brand_id = ? ORDER BY id", (brand_id,)
+            "SELECT * FROM elite_prompts WHERE brand_id = ? ORDER BY active DESC, id",
+            (brand_id,)
         ).fetchall()]
         by_id = {p["id"]: p for p in prompts}
         for p in prompts:
             p["children"] = []
             p["mentions"] = []
+        # FU306 — a fan-out under a paused target is paused too, whatever its own flag says.
+        # `active` is the stored flag (what the admin's button toggles); `eff_active` is what
+        # the page draws and what the brand cards count, and the two differ for a child.
+        for p in prompts:
+            parent = by_id.get(p["parent_id"]) if p["parent_id"] is not None else None
+            p["eff_active"] = bool(p["active"]) and (parent is None or bool(parent["active"]))
         if prompts:
             marks = ",".join("?" * len(prompts))
             for m in self.conn.execute(
@@ -659,6 +669,69 @@ class Database:
         row = self.conn.execute(
             "SELECT brand_id FROM elite_prompts WHERE id = ?", (prompt_id,)).fetchone()
         return row["brand_id"] if row else None
+
+    def elite_set_active(self, prompt_id, active):
+        """Pause or resume a prompt. Nothing is deleted and no mention moves — a paused prompt
+        keeps everything it has and stops counting as active."""
+        cur = self.conn.execute("UPDATE elite_prompts SET active = ? WHERE id = ?",
+                                (1 if active else 0, prompt_id))
+        self.conn.commit()
+        return cur.rowcount > 0
+
+    def elite_brand_cards(self, client_id):
+        """One card per brand the client can see, for the elite mentions landing page.
+
+        Deliberately not bucketed by month: this page answers "what are we maintaining for
+        each brand right now", and a month filter here would hide the live mentions that
+        happen to be older than the window.
+
+        Counts are of EFFECTIVELY active prompts, so a fan-out under a paused target does not
+        keep counting — a card claiming twelve active mentions under a target we stopped
+        maintaining is worse than no card.
+        """
+        brands = [dict(r) for r in self.conn.execute(
+            "SELECT b.id AS id, b.name AS name FROM client_brands cb "
+            "JOIN brands b ON b.id = cb.brand_id WHERE cb.client_id = ? "
+            "ORDER BY b.name COLLATE NOCASE", (client_id,)).fetchall()]
+        if not brands:
+            return []
+        cards = {b["id"]: dict(b, mentions_active=0, mentions_total=0, fanouts_active=0,
+                               fanouts_total=0, targets_active=0, targets_total=0)
+                 for b in brands}
+        marks = ",".join("?" * len(brands))
+        ids = list(cards)
+        prompts = {}
+        for r in self.conn.execute(
+                f"SELECT id, brand_id, parent_id, active FROM elite_prompts "
+                f"WHERE brand_id IN ({marks})", ids).fetchall():
+            prompts[r["id"]] = dict(r)
+        eff = {}
+        for pid, p in prompts.items():
+            parent = prompts.get(p["parent_id"]) if p["parent_id"] is not None else None
+            eff[pid] = bool(p["active"]) and (parent is None or bool(parent["active"]))
+            card = cards.get(p["brand_id"])
+            if not card:
+                continue
+            if p["parent_id"] is None:
+                card["targets_total"] += 1
+                card["targets_active"] += 1 if eff[pid] else 0
+            else:
+                card["fanouts_total"] += 1
+                card["fanouts_active"] += 1 if eff[pid] else 0
+        if prompts:
+            pmarks = ",".join("?" * len(prompts))
+            for r in self.conn.execute(
+                    f"SELECT prompt_id, COUNT(*) AS n FROM elite_mentions "
+                    f"WHERE prompt_id IN ({pmarks}) GROUP BY prompt_id",
+                    list(prompts)).fetchall():
+                owner = prompts.get(r["prompt_id"])
+                card = cards.get(owner["brand_id"]) if owner else None
+                if not card:
+                    continue
+                card["mentions_total"] += r["n"]
+                if eff.get(r["prompt_id"]):
+                    card["mentions_active"] += r["n"]
+        return [cards[b["id"]] for b in brands]
 
     def elite_prompt_parent(self, prompt_id):
         """The prompt's parent id, or None for a target prompt (and for a missing prompt)."""
@@ -2309,6 +2382,15 @@ class Database:
                 if col not in em_cols:
                     self.conn.execute(sql)
                     self.conn.commit()
+
+        # FU306 — a prompt can be paused. Existing rows default to active: a prompt that was
+        # being maintained before this shipped has not stopped being maintained.
+        ep_cols = [r[1] for r in self.conn.execute(
+            "PRAGMA table_info(elite_prompts)").fetchall()]
+        if ep_cols and "active" not in ep_cols:
+            self.conn.execute(
+                "ALTER TABLE elite_prompts ADD COLUMN active INTEGER NOT NULL DEFAULT 1")
+            self.conn.commit()
 
         # Subreddit owner migration
         sub_cols = [r[1] for r in self.conn.execute("PRAGMA table_info(subreddits)").fetchall()]

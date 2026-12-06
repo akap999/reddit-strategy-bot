@@ -17,7 +17,11 @@
 </style>
 
 <div class="mb-6">
-  <a href="/portal/brand/{{ brand.id }}{{ qs }}" class="text-sm text-slate-500 hover:text-slate-900">← {{ brand.name }}</a>
+  <div class="flex items-center gap-2 text-sm text-slate-500">
+    <a href="/portal/elite{{ qs }}" class="hover:text-slate-900">← All brands</a>
+    <span class="text-slate-300">·</span>
+    <a href="/portal/brand/{{ brand.id }}{{ qs }}" class="hover:text-slate-900">{{ brand.name }}</a>
+  </div>
   <h1 class="text-2xl font-semibold text-slate-900 mt-1">Elite mentions</h1>
   <p class="mt-1 text-sm text-slate-500">
     The posts and comments we keep alive for {{ brand.name }} over time, grouped under the
@@ -57,6 +61,18 @@
           class="text-xs text-slate-500 hover:text-slate-900">Expand all</button>
 </div>
 {% endif %}
+
+{# Pause/resume. The label reads from `active`, the prompt's own stored flag, not from
+   `eff_active`: a fan-out under a paused target shows as paused but its own switch is still
+   on, and a button labelled "Resume" that changes nothing visible would be a lie. #}
+{% macro active_toggle(prompt) %}
+  <form method="post" action="/portal/elite/prompts/{{ prompt.id }}/active{{ qs }}">
+    <input type="hidden" name="active" value="{{ '0' if prompt.active else '1' }}">
+    <button class="text-xs text-slate-500 hover:text-slate-900" type="submit">
+      {{ 'Pause prompt' if prompt.active else 'Resume prompt' }}
+    </button>
+  </form>
+{% endmacro %}
 
 {# A prompt's summary line must say what is inside without being opened: how many posts and
    comments (including those under its fan-outs, for a target), and the months they cover. #}
@@ -152,8 +168,11 @@
     <div class="flex items-start gap-3">
       <span class="elite-caret mt-1">▶</span>
       <div class="flex-1 min-w-0">
-        <div class="text-xs font-medium text-slate-500 uppercase tracking-wider">Target prompt</div>
-        <h2 class="elite-title text-lg font-semibold text-slate-900 mt-0.5">{{ p.title }}</h2>
+        <div class="text-xs font-medium text-slate-500 uppercase tracking-wider">
+          Target prompt
+          {% if not p.eff_active %}<span class="chip chip-sub ml-1">paused</span>{% endif %}
+        </div>
+        <h2 class="elite-title text-lg font-semibold mt-0.5 {{ 'text-slate-400' if not p.eff_active else 'text-slate-900' }}">{{ p.title }}</h2>
         {{ summary_chips(all_m, p.children) }}
       </div>
     </div>
@@ -167,19 +186,27 @@
       <div class="flex items-start gap-3">
         <span class="elite-caret mt-1 text-xs">▶</span>
         <div class="flex-1 min-w-0">
-          <div class="text-xs font-medium text-slate-400 uppercase tracking-wider">Fan-out prompt</div>
-          <h3 class="elite-title text-base font-semibold text-slate-800 mt-0.5">{{ c.title }}</h3>
+          <div class="text-xs font-medium text-slate-400 uppercase tracking-wider">
+            Fan-out prompt
+            {% if not c.eff_active %}
+            <span class="chip chip-sub ml-1"
+                  title="{{ 'Its target prompt is paused' if c.active else 'Paused' }}">paused</span>
+            {% endif %}
+          </div>
+          <h3 class="elite-title text-base font-semibold mt-0.5 {{ 'text-slate-400' if not c.eff_active else 'text-slate-800' }}">{{ c.title }}</h3>
           {{ summary_chips(c.mentions, none) }}
         </div>
       </div>
     </summary>
     {{ mention_rows(c) }}
     {% if is_admin_view %}
-    <form method="post" action="/portal/elite/prompts/{{ c.id }}/delete{{ qs }}"
-          class="mt-3"
-          onsubmit="return confirm('Delete this fan-out prompt and its mentions?')">
-      <button class="text-xs text-slate-400 hover:text-red-600" type="submit">Delete fan-out prompt</button>
-    </form>
+    <div class="mt-3 flex items-center gap-4">
+      {{ active_toggle(c) }}
+      <form method="post" action="/portal/elite/prompts/{{ c.id }}/delete{{ qs }}"
+            onsubmit="return confirm('Delete this fan-out prompt and its mentions?')">
+        <button class="text-xs text-slate-400 hover:text-red-600" type="submit">Delete fan-out prompt</button>
+      </form>
+    </div>
     {% endif %}
   </details>
   {% endfor %}
@@ -192,11 +219,13 @@
            class="flex-1 min-w-[260px] px-3 py-2 rounded-lg border border-slate-200 text-sm">
     <button class="btn-ghost" type="submit">Add fan-out prompt</button>
   </form>
-  <form method="post" action="/portal/elite/prompts/{{ p.id }}/delete{{ qs }}"
-        class="mt-3"
-        onsubmit="return confirm('Delete this prompt, its fan-out prompts, and every mention under them?')">
-    <button class="text-xs text-slate-400 hover:text-red-600" type="submit">Delete target prompt</button>
-  </form>
+  <div class="mt-3 flex items-center gap-4">
+    {{ active_toggle(p) }}
+    <form method="post" action="/portal/elite/prompts/{{ p.id }}/delete{{ qs }}"
+          onsubmit="return confirm('Delete this prompt, its fan-out prompts, and every mention under them?')">
+      <button class="text-xs text-slate-400 hover:text-red-600" type="submit">Delete target prompt</button>
+    </form>
+  </div>
   {% endif %}
 </details>
 {% endfor %}

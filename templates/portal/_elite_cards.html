@@ -1,0 +1,37 @@
+{# FU306 — the brand cards for elite mentions, shared by the landing page and the dashboard
+   panel so the two can never drift apart. Expects `cards` (db.elite_brand_cards), `client`
+   and `is_admin_view`.
+
+   No month bucketing anywhere on this card by decision: the mentions worth the most are
+   usually the oldest ones still live, and a month filter hides exactly those. #}
+{% set qs = ('?as=' + client.id|string) if is_admin_view else '' %}
+<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+  {% for c in cards %}
+  <a href="/portal/brand/{{ c.id }}/elite{{ qs }}" class="stat-card hover:shadow-sm transition group block">
+    <div class="flex items-start justify-between gap-2">
+      <div class="font-semibold text-slate-900 group-hover:text-teal-700 break-words">{{ c.name }}</div>
+      <span class="text-slate-300 group-hover:text-teal-600">→</span>
+    </div>
+
+    {% if not c.targets_total and not c.mentions_total %}
+    <p class="mt-3 text-sm text-slate-400">No elite mentions yet.</p>
+    {% else %}
+    <div class="mt-4 grid grid-cols-2 gap-3">
+      <div>
+        <div class="text-2xl font-semibold text-slate-900" style="font-variant-numeric: tabular-nums;">{{ c.mentions_active }}</div>
+        <div class="mt-0.5 text-xs font-medium text-slate-500 uppercase tracking-wider">Active mentions</div>
+      </div>
+      <div>
+        <div class="text-2xl font-semibold text-slate-900" style="font-variant-numeric: tabular-nums;">{{ c.fanouts_active }}</div>
+        <div class="mt-0.5 text-xs font-medium text-slate-500 uppercase tracking-wider">Active fan-outs</div>
+      </div>
+    </div>
+    <div class="mt-3 pt-3 border-t border-slate-100 text-xs text-slate-400">
+      {{ c.targets_active }} of {{ c.targets_total }} target prompt{{ '' if c.targets_total == 1 else 's' }} active
+      {% set paused_mentions = c.mentions_total - c.mentions_active %}
+      {% if paused_mentions %}<span class="text-slate-400"> · {{ paused_mentions }} mention{{ '' if paused_mentions == 1 else 's' }} paused</span>{% endif %}
+    </div>
+    {% endif %}
+  </a>
+  {% endfor %}
+</div>

@@ -25,6 +25,28 @@ _ELITE_MONTH_RE = re.compile(r"^(\d{4})-(\d{1,2})(?:-\d{1,2})?$")
 _ELITE_MONTH_NAMES = ("Jan", "Feb", "Mar", "Apr", "May", "Jun",
                       "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
+# FU311 — the columns of the elite mentions CSV, in order. Defined once because the export
+# writes its header from this and `elite_export_rows` builds its dicts in the same order: a
+# header that drifts from the rows is a spreadsheet whose columns are all one out, which is
+# worse than a missing export because it still looks right.
+ELITE_EXPORT_COLUMNS = (
+    "brand",
+    "target_prompt",
+    "target_status",
+    "fan_out_prompt",
+    "fan_out_status",
+    "counts_as_active",
+    "type",
+    "url",
+    "label",
+    "upvotes",
+    "month",
+    "published",
+    "added_on",
+    "prompt_id",
+    "link_id",
+)
+
 
 def elite_month(value):
     """Normalise a month to YYYY-MM, or None when blank.
@@ -663,6 +685,70 @@ class Database:
                 # the page while still occupying the table. Surface it as a root instead.
                 (parent["children"] if parent else roots).append(p)
         return roots
+
+    def elite_export_rows(self, brand_ids):
+        """FU311 — the elite mentions of one or more brands, flattened for a CSV export.
+
+        THE SHAPE. One row per post or comment, carrying the prompt it hangs under: the
+        target prompt in every row, the fan-out prompt only when the link sits on one. A
+        prompt with nothing attached to it yet gets a row of its own with the link columns
+        empty, so the export is the whole structure and not only the parts that happen to
+        have evidence — a target we are maintaining but have not won yet is exactly the thing
+        a reader would otherwise think had been dropped.
+
+        THE ORDER is the page's order: brands by name, then target prompts (active first),
+        then that target's own links, then each fan-out with its own links underneath. A
+        spreadsheet that reads top to bottom like the page can be checked against it.
+
+        `counts_as_active` is the EFFECTIVE flag — the one the brand cards count — so a
+        fan-out under an inactive target reads "no" here while `fan_out_status` still says
+        what its own switch is set to. Collapsing the two would lose the distinction that
+        FU306 exists to make.
+        """
+        if not brand_ids:
+            return []
+        marks = ",".join("?" * len(brand_ids))
+        brands = self.conn.execute(
+            f"SELECT id, name FROM brands WHERE id IN ({marks}) "
+            f"ORDER BY name COLLATE NOCASE", list(brand_ids)).fetchall()
+        rows = []
+
+        def _state(flag):
+            return "Active" if flag else "Inactive"
+
+        def _emit(brand, target, child, mention):
+            prompt = child or target
+            rows.append({
+                "brand": brand["name"],
+                "target_prompt": target["title"],
+                "target_status": _state(target["active"]),
+                "fan_out_prompt": child["title"] if child else "",
+                "fan_out_status": _state(child["active"]) if child else "",
+                "counts_as_active": "yes" if prompt["eff_active"] else "no",
+                "type": mention["kind"] if mention else "",
+                "url": mention["url"] if mention else "",
+                "label": (mention["label"] or "") if mention else "",
+                "upvotes": mention["upvotes"] if mention and mention["upvotes"] is not None else "",
+                "month": (mention["month"] or "") if mention else "",
+                "published": (mention["published_at"] or "") if mention else "",
+                "added_on": ((mention["created_at"] if mention else prompt["created_at"])
+                             or "")[:10],
+                "prompt_id": prompt["id"],
+                "link_id": mention["id"] if mention else "",
+            })
+
+        for brand in brands:
+            for target in self.elite_tree(brand["id"]):
+                for m in target["mentions"]:
+                    _emit(brand, target, None, m)
+                if not target["mentions"]:
+                    _emit(brand, target, None, None)
+                for child in target["children"]:
+                    for m in child["mentions"]:
+                        _emit(brand, target, child, m)
+                    if not child["mentions"]:
+                        _emit(brand, target, child, None)
+        return rows
 
     def elite_prompt_brand(self, prompt_id):
         """The brand a prompt belongs to, or None — the routes authorise against this."""

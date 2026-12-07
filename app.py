@@ -41,7 +41,7 @@ from config import (
     REDDIT_PROXY_URL, REDDIT_USER_AGENT,
     WRITER_MODE, WRITER_ENDPOINT_URL, WRITER_API_KEY, WRITER_MODEL, WRITER_GPU_HOURLY,
 )
-from db import Database
+from db import Database, ELITE_EXPORT_COLUMNS
 from generators.base import ClaudeClient, WriterClient
 from generators.subreddit_gen import SubredditGenerator
 from generators.post_gen import PostGenerator, body_names_target
@@ -16184,6 +16184,74 @@ def portal_elite_home():
             cards=_elite_visible_cards(db.elite_brand_cards(cid), is_admin),
             is_admin_view=is_admin,
         )
+    finally:
+        db.close()
+
+
+def _elite_csv_cell(value):
+    """Guard against CSV injection: a cell beginning =, +, - or @ is run as a FORMULA by
+    Excel and Sheets when the file is opened. The prompts and labels here are typed by hand
+    and go to clients, so a leading character is prefixed with an apostrophe, which the
+    spreadsheet strips on display. Applied to text only — the numeric columns pass through,
+    so a negative score stays a number.
+    """
+    if isinstance(value, str) and value[:1] in ("=", "+", "-", "@"):
+        return "'" + value
+    return value
+
+
+def _elite_csv_response(rows, stem):
+    """The rows as a CSV download, named <stem>-<today>.csv.
+
+    Written with a BOM: without one, Excel on Windows reads the file as its local codepage
+    and mangles every non-ASCII character in a prompt or a label.
+    """
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(list(ELITE_EXPORT_COLUMNS))
+    for row in rows:
+        writer.writerow([_elite_csv_cell(row[c]) for c in ELITE_EXPORT_COLUMNS])
+    safe = re.sub(r"[^a-z0-9]+", "-", (stem or "brand").lower()).strip("-") or "brand"
+    name = f"elite-mentions-{safe}-{datetime.utcnow().strftime('%Y-%m-%d')}.csv"
+    return Response(
+        "\ufeff" + out.getvalue(),
+        mimetype="text/csv",      # Flask appends charset=utf-8; naming it here duplicates it
+        headers={"Content-Disposition": f'attachment; filename="{name}"'},
+    )
+
+
+@app.route('/portal/brand/<int:brand_id>/elite.csv')
+@client_required
+def portal_brand_elite_csv(brand_id):
+    """FU311 — one brand's elite mentions as a spreadsheet.
+
+    Open to the client, not just the admin: everything in the file is already on the page
+    they can read, and the export exists so they can keep their own copy of it.
+    """
+    cid, _is_admin, db = _elite_guard(brand_id, need_admin=False)
+    try:
+        brand = db.conn.execute(
+            "SELECT id, name FROM brands WHERE id = ?", (brand_id,)).fetchone()
+        if not brand:
+            return abort(404)
+        return _elite_csv_response(db.elite_export_rows([brand_id]), brand["name"])
+    finally:
+        db.close()
+
+
+@app.route('/portal/elite.csv')
+@client_required
+def portal_elite_csv():
+    """Every brand the acting client can see, in one file, brand by brand.
+
+    Scoped through `client_brand_ids`, the same list the landing page is built from, so the
+    export can never reach further than the page that offers it.
+    """
+    cid, _is_admin, db = _elite_guard(None, need_admin=False)
+    try:
+        client = db.get_client(cid)
+        return _elite_csv_response(db.elite_export_rows(db.client_brand_ids(cid)),
+                                   (client or {})["name"] if client else "brands")
     finally:
         db.close()
 

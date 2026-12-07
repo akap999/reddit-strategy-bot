@@ -22,12 +22,22 @@
     <span class="text-slate-300">·</span>
     <a href="/portal/brand/{{ brand.id }}{{ qs }}" class="hover:text-slate-900">{{ brand.name }}</a>
   </div>
-  <h1 class="text-2xl font-semibold text-slate-900 mt-1">Elite mentions</h1>
-  <p class="mt-1 text-sm text-slate-500">
-    The posts and comments we keep alive for {{ brand.name }} over time, grouped under the
-    prompts they are meant to win.
-    {% if n_mentions %}<span class="text-slate-400">· {{ n_mentions }} post{{ '' if n_mentions == 1 else 's' }} &amp; comment{{ '' if n_mentions == 1 else 's' }} in total</span>{% endif %}
-  </p>
+  <div class="flex items-start justify-between gap-4 flex-wrap">
+    <div>
+      <h1 class="text-2xl font-semibold text-slate-900 mt-1">Elite mentions</h1>
+      <p class="mt-1 text-sm text-slate-500">
+        The posts and comments we keep alive for {{ brand.name }} over time, grouped under the
+        prompts they are meant to win.
+        {% if n_mentions %}<span class="text-slate-400">· {{ n_mentions }} post{{ '' if n_mentions == 1 else 's' }} &amp; comment{{ '' if n_mentions == 1 else 's' }} in total</span>{% endif %}
+      </p>
+    </div>
+    {# FU311 — this brand as a spreadsheet. A link and not a form, so the no-reload script
+       (FU309) never tries to swap a downloaded file into the page. #}
+    {% if tree %}
+    <a class="btn-ghost whitespace-nowrap mt-1" href="/portal/brand/{{ brand.id }}/elite.csv{{ qs }}"
+       title="This brand's target prompts, fan-out prompts and links as a spreadsheet">Export CSV</a>
+    {% endif %}
+  </div>
 </div>
 
 {# FU309 — #elite-err and #elite-list are the two hooks the no-reload script swaps. Both

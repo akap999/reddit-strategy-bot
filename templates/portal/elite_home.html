@@ -2,12 +2,21 @@
 {% block title %}Elite mentions{% endblock %}
 
 {% block content %}
-<div class="mb-6">
-  <h1 class="text-2xl font-semibold text-slate-900">Elite mentions</h1>
-  <p class="mt-1 text-sm text-slate-500">
-    The posts and comments we keep alive over time, by brand. Not grouped by month — these are
-    maintained for as long as they keep earning, so the oldest are often the most valuable.
-  </p>
+{% set qs = ('?as=' + client.id|string) if is_admin_view else '' %}
+<div class="mb-6 flex items-start justify-between gap-4 flex-wrap">
+  <div>
+    <h1 class="text-2xl font-semibold text-slate-900">Elite mentions</h1>
+    <p class="mt-1 text-sm text-slate-500">
+      The posts and comments we keep alive over time, by brand. Not grouped by month — these are
+      maintained for as long as they keep earning, so the oldest are often the most valuable.
+    </p>
+  </div>
+  {# FU311 — every brand in one file. A plain link, so FU309's no-reload script leaves it
+     alone: it intercepts form submits, and a download must not be swapped into the page. #}
+  {% if cards %}
+  <a class="btn-ghost whitespace-nowrap" href="/portal/elite.csv{{ qs }}"
+     title="Every brand's target prompts, fan-out prompts and links as a spreadsheet">Export all brands (CSV)</a>
+  {% endif %}
 </div>
 
 {% if not cards %}

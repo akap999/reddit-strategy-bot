@@ -5003,6 +5003,22 @@ class Database:
         return dict(row) if row else None
 
     def list_clients(self):
+        """Every client with their email and brand counts, for the admin Clients view.
+
+        WITHOUT the password hash (FU313). `SELECT c.*` picked it up and `/api/clients`
+        hands this result straight to the browser, so every client's hash sat in the admin's
+        devtools, in the response cache and in anything that logs response bodies — while
+        `/api/clients/<id>` had been stripping it at the route all along, under a comment
+        saying never to leak it. One of the two was wrong, and it was this one.
+
+        Dropped HERE rather than in the route because no caller of a LIST of clients has any
+        use for a hash. Authentication reads ONE client — `get_client_by_email` for the
+        portal login, `get_client` for the password change — and those two must keep it;
+        stripping them would break sign-in, which is why this is not simply done everywhere.
+
+        Popping the key, rather than naming the columns to select, so that a column added to
+        `clients` later still reaches the admin view instead of silently vanishing from it.
+        """
         rows = self.conn.execute(
             """SELECT c.*,
                       (SELECT COUNT(*) FROM client_emails WHERE client_id = c.id) AS email_count,
@@ -5010,7 +5026,12 @@ class Database:
                FROM clients c
                ORDER BY c.name COLLATE NOCASE"""
         ).fetchall()
-        return [dict(r) for r in rows]
+        out = []
+        for r in rows:
+            d = dict(r)
+            d.pop("password_hash", None)
+            out.append(d)
+        return out
 
     def add_client_email(self, client_id, email):
         """Append a single email to a client. Lowercased, trimmed.

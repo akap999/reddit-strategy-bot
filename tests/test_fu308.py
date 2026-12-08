@@ -81,6 +81,17 @@ def _get(env, path, *, admin):
     return _client(env, admin=admin).get(url).get_data(as_text=True)
 
 
+def _card_brand_ids(html):
+    """The brand ids that got a CARD, which is what this follow-up is about.
+
+    Not every link to a brand's elite page is a card: FU312 added an admin-only "Not set up
+    yet" list of the brands with no prompt at all, whose whole job is to be a link to a page
+    that has no card. Matching the card's own class keeps these tests measuring the filter
+    and not the number of links on the page.
+    """
+    return set(re.findall(r'href="/portal/brand/(\d+)/elite[^"]*" class="stat-card', html))
+
+
 # ── which brands get a card ───────────────────────────────────────────────────────────────────
 def test_a_client_sees_only_brands_that_have_elite_mentions(env):
     html = _get(env, "/portal/elite", admin=False)
@@ -94,8 +105,10 @@ def test_an_admin_keeps_a_card_for_a_brand_they_have_started(env):
     where mentions are added becomes unreachable from the landing page that lists it."""
     html = _get(env, "/portal/elite", admin=True)
     assert "Stocked" in html and "Started" in html
-    assert "Bare" not in html, "a brand with nothing at all is still not a card"
-    assert f'href="/portal/brand/{env["started"]}/elite' in html, \
+    cards = _card_brand_ids(html)
+    assert str(env["bare"]) not in cards, \
+        "a brand with nothing at all is still not a card (FU312 lists it to set up instead)"
+    assert str(env["started"]) in cards, \
         "the started brand's card must open its page"
 
 
@@ -105,11 +118,12 @@ def test_the_dashboard_panel_picks_the_same_brands(env):
     for admin in (False, True):
         home = _get(env, "/portal/elite", admin=admin)
         dash = _get(env, "/portal/dashboard", admin=admin)
+        home_cards, dash_cards = _card_brand_ids(home), _card_brand_ids(dash)
         for key in ("stocked", "started", "bare"):
-            link = f'/portal/brand/{env[key]}/elite'
-            assert (link in home) == (link in dash), \
-                f"{key} is on one page and not the other (admin={admin})"
-        assert f'/portal/brand/{env["stocked"]}/elite' in dash, "the panel rendered nothing"
+            bid = str(env[key])
+            assert (bid in home_cards) == (bid in dash_cards), \
+                f"{key} has a card on one page and not the other (admin={admin})"
+        assert str(env["stocked"]) in dash_cards, "the panel rendered nothing"
 
 
 def test_a_client_with_nothing_maintained_gets_the_empty_state(env):

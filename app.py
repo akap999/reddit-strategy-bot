@@ -16147,6 +16147,34 @@ def _elite_visible_cards(cards, is_admin):
             if c['links_total'] or (is_admin and c['targets_total'])]
 
 
+def _elite_startable_brands(cards, is_admin):
+    """FU312 — the brands an admin can start an elite programme on: exactly the ones that
+    FU308 gives no card to.
+
+    Without this list the FIRST prompt for a brand is unreachable through the portal. The
+    page that adds it is the brand's elite page, and every link to it was conditional on the
+    brand already having something: this page drops a card with nothing on it, and the
+    dashboard's By Brand grid is built from REPORTED COMMENTS, so a brand nobody has reported
+    on yet has no card there either — which is where the "Elite mentions" button lives. A
+    brand-new client is exactly that case, and the empty state used to point at a dashboard
+    button that was not on the dashboard.
+
+    Defined as the COMPLEMENT of the card filter rather than by its own rule about prompt
+    counts, so the two cannot drift: an admin sees every brand either as a card or as a way
+    to start one, never both and never neither. That also covers the odd states for free — a
+    brand left holding only a fan-out whose parent was deleted gets no card, and so lands
+    here, which is the one way back to it.
+
+    Admins only, because only an admin can add a prompt; a client would get a list of brands
+    whose only content is the fact that we have not started on them, which is what FU308 took
+    off this page.
+    """
+    if not is_admin:
+        return []
+    carded = {c['id'] for c in _elite_visible_cards(cards, is_admin)}
+    return [c for c in cards if c['id'] not in carded]
+
+
 def _elite_back(brand_id, is_admin, cid, err=None, open_ids=()):
     """Back to the page, carrying any validation message in the query string — the portal
     has no flash-message machinery and this is not worth introducing one for.
@@ -16178,10 +16206,14 @@ def portal_elite_home():
     """
     cid, is_admin, db = _elite_guard(None, need_admin=False)
     try:
+        # One read, two readings of it: the cards worth showing, and (for an admin) the
+        # brands with nothing to show yet, which are the ones still to be set up.
+        cards = db.elite_brand_cards(cid)
         return render_template(
             'portal/elite_home.html',
             client=db.get_client(cid),
-            cards=_elite_visible_cards(db.elite_brand_cards(cid), is_admin),
+            cards=_elite_visible_cards(cards, is_admin),
+            startable=_elite_startable_brands(cards, is_admin),
             is_admin_view=is_admin,
         )
     finally:
